@@ -36,6 +36,19 @@ SEC_HEADERS = {
     "Accept-Encoding": "gzip, deflate",
 }
 FRED_HEADERS = {"User-Agent": "StarmapResearch/1.0"}
+FRED_SOURCE_METADATA = {
+    "name": "FRED",
+    "publisher": "Federal Reserve Bank of St. Louis",
+    "url": "https://fred.stlouisfed.org/",
+}
+FRED_TTL_BY_FREQ = {
+    # 宏观发布对时效敏感：日频/月频 30 分钟，周频/季频 1 小时。
+    # FRED 请求量很小，缩短 TTL 换来的是发布后尽快反映到页面。
+    "d": 30 * 60,
+    "w": 60 * 60,
+    "m": 30 * 60,
+    "q": 60 * 60,
+}
 
 HTTP_TIMEOUT = 24.0
 HTTP_RETRIES = 2
@@ -74,6 +87,7 @@ MACRO_SERIES = {
     "T10Y2Y": {"label": "10Y-2Y 利差", "unit": "%", "freq": "d", "kind": "spread"},
     "CPIAUCSL": {"label": "CPI 同比", "unit": "%", "freq": "m", "kind": "inflation", "yoy": True},
     "CPILFESL": {"label": "核心 CPI 同比", "unit": "%", "freq": "m", "kind": "inflation", "yoy": True},
+    "PCEPI": {"label": "PCE 物价指数", "unit": "index", "freq": "m", "kind": "inflation", "yoy": True},
     "UNRATE": {"label": "美国失业率", "unit": "%", "freq": "m", "kind": "labor"},
     "FEDFUNDS": {"label": "联邦基金利率", "unit": "%", "freq": "m", "kind": "rate"},
     "DFEDTARU": {"label": "联邦基金目标区间上限", "unit": "%", "freq": "d", "kind": "rate"},
@@ -101,7 +115,51 @@ MACRO_SERIES = {
     "PERMIT": {"label": "美国新屋许可", "unit": "千套", "freq": "m", "kind": "housing"},
     "M2SL": {"label": "美国 M2 货币供应", "unit": "billion USD", "freq": "m", "kind": "liquidity"},
     "WALCL": {"label": "美联储总资产", "unit": "million USD", "freq": "w", "kind": "liquidity"},
+    "CFNAIMA3": {"label": "CFNAI 三个月移动平均", "unit": "index", "freq": "m", "kind": "activity"},
+    "SAHMREALTIME": {"label": "Sahm 规则实时指标", "unit": "百分点", "freq": "m", "kind": "labor"},
+    "A191RL1Q225SBEA": {"label": "实际 GDP 环比折年率", "unit": "%", "freq": "q", "kind": "growth"},
+    "WDTGAL": {"label": "美国财政部一般账户", "unit": "million USD", "freq": "w", "kind": "liquidity"},
+    "WRBWFRBL": {"label": "银行在美联储的准备金余额", "unit": "million USD", "freq": "w", "kind": "liquidity"},
 }
+
+# 首屏只请求这组序列；其余注册项继续供宏观序列浏览器按需读取。
+MACRO_OVERVIEW_SERIES = (
+    "DGS3MO",
+    "DGS2",
+    "DGS5",
+    "DGS10",
+    "DGS30",
+    "DFII10",
+    "T10YIE",
+    "T5YIFR",
+    "CPIAUCSL",
+    "CPILFESL",
+    "PCEPI",
+    "PCEPILFE",
+    "UNRATE",
+    "SAHMREALTIME",
+    "PAYEMS",
+    "ICSA",
+    "FEDFUNDS",
+    "DFEDTARU",
+    "DFEDTARL",
+    "EFFR",
+    "SOFR",
+    "IORB",
+    "NFCI",
+    "A191RL1Q225SBEA",
+    "CFNAIMA3",
+    "PERMIT",
+    "WALCL",
+    "WDTGAL",
+    "RRPONTSYD",
+    "WRBWFRBL",
+)
+for _series_id, _meta in MACRO_SERIES.items():
+    _meta["overview"] = _series_id in MACRO_OVERVIEW_SERIES
+    _meta["ttl"] = FRED_TTL_BY_FREQ[_meta["freq"]]
+    _meta["source"] = FRED_SOURCE_METADATA["name"]
+    _meta["source_url"] = f"https://fred.stlouisfed.org/series/{_series_id}"
 
 # NYSE / Nasdaq full-day closures used for the market clock (2026).
 MARKET_HOLIDAYS_2026 = {

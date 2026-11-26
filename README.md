@@ -47,7 +47,8 @@ python -m venv .venv
 | 模块 | 核心能力 |
 | --- | --- |
 | 市场总览 | 主要指数、行业 ETF、涨跌/活跃榜、市场宽度、市值热力图、宏观快照、财报日历与 7×24 资讯 |
-| 个股研究 | K 线与可参数化技术指标、关键价位、SEC 财务深读、现金流、MD&A 文本洞察、分析师、同业、申报、股息与新闻 |
+| 市场信号 | 市场状态条（趋势/广度/波动/信用/集中度/领导权）、VIX 水平与期限结构、宽度走势、板块轮动、集中度、风格与能源、已实现相关性、估值与现金流、黄金与商品比价 |
+| 个股研究 | K 线与可参数化技术指标、关键价位、黄金分割回撤、SEC 财务深读、现金流、MD&A 文本洞察、分析师、同业、申报、股息与新闻 |
 | 自选研究 | 等权自选指数、相对 SPY、趋势宽度、行业构成、相关性矩阵、技术标签、排序、批量对比与组合衔接 |
 | 智能选股 | 全市场快照、6 组策略、估值/动量/股息/行业过滤、排序分页、自选标记与 CSV 导出 |
 | 多股对比 | 最多 6 只标的归一化走势、回撤、风险收益散点、相关性矩阵与风险指标 |
@@ -68,18 +69,21 @@ python -m venv .venv
 
 | 来源 | 用途 | 说明 |
 | --- | --- | --- |
-| 东方财富 push2 / push2his | 报价、历史 K 线、全市场快照、财务主指标、公司资料、资讯 | 优先行情源；K 线使用前复权 |
-| 腾讯行情 | 报价备用、快照估值与动量补全 | 东方财富报价或快照不可用时 |
-| Nasdaq | 历史行情备用、基金/ETF 日线、分析师、股息、财报日历、全市场快照备用 | 备用日线为原始收盘价 |
+| 腾讯行情 | 实时报价主源、批量行情、快照估值与动量补全 | 单批 50 只；含 PE、PB、股息率、市值、52 周高低与动量字段 |
+| Yahoo Finance | 日线历史主源之一、股票搜索备用 | v8 chart 无需 crumb；提供复权收盘价 |
+| CBOE | VIX、VIX9D、VIX3M、VIX6M、VIX1Y、VVIX 官方日度指数 | 官方 CSV，每日收盘后更新 |
+| Nasdaq | 日线历史候选、基金/ETF 日线、分析师、股息、财报日历、全市场快照备用 | 单次最多 5000 行 |
+| 东方财富 push2 / push2his | 报价与日线候选、全市场快照、财务主指标、公司资料、资讯 | push2 对海外机房常拒绝；日线为前复权 |
 | SEC EDGAR | XBRL 三大报表、10-K/10-Q/20-F、MD&A、风险因素、N-PORT、497K | 需要合规的 User-Agent |
 | FRED | 利率、通胀、就业、信用、流动性与增长序列 | 发布频率与修订机制不同 |
 | Federal Reserve Board | FOMC 日历、声明、纪要、SEP 官方链接 | 只展示官方原文，不推算点阵图中位数或降息概率 |
 
-缓存采用内存 + `.cache/` 磁盘 JSON，按数据类型设置 30 秒–30 天 TTL；过期条目采用 stale-while-revalidate，先返回旧值并在后台刷新，上游失败时回退到过期缓存（stale-on-error）。启动时会预热市场总览与选股快照；东方财富实时接口不可用时先尝试编号镜像，再降级到腾讯与 Nasdaq，腾讯批量补全 PE、PB、股息率、60 日与年内涨跌。界面会区分真实周期、数据来源与复权口径，不重复显示成功的回退提示。
+日线写入 `.cache/bars.db`（SQLite WAL，按 `symbol + date` 建索引），命中时毫秒级读取；其余数据沿用内存 + `.cache/` 磁盘 JSON。抓取日线时 Yahoo、Nasdaq、东方财富并行竞速，先返回有效序列者写入本地并成为该窗口的唯一来源；单个源连续失败会触发 90 秒熔断。行情缓存约 4–5 分钟，其余数据按类型设置 30 秒–30 天 TTL；过期条目采用 stale-while-revalidate，上游失败时回退到持久化日线或旧值。启动时预热市场总览、选股快照、市场信号与相关性。
 
 ### 行情口径
 
-- 东方财富 K 线为前复权价格；Nasdaq 备用行情为原始收盘价，两者不混算。
+- 日线优先使用复权序列：Yahoo 的 `adjclose` 会按同比例缩放当日 OHLC，东方财富为前复权，Nasdaq 提供 `adjustedClose` 时同样缩放；界面标注“复权 / 前复权 / 原始价格”。
+- 每次抓取的同一窗口只来自一个胜出源并整体写入本地，避免同一条序列混用不同复权口径；上游全部失败时回退到持久化日线。
 - 短区间会在可见 K 线之前额外获取同源同周期历史用于指标预热，返回序列严格与可见 K 线对齐。
 - 缺失价格、成交量和不足窗口不会被填充或补造，对应指标留空。
 - K 线未收盘时，最新一根会随行情变化；历史数据也可能被上游修订。
@@ -220,9 +224,13 @@ us/
 │   ├── data/
 │   │   ├── http.py                # 共享异步 HTTP 客户端、重试与节流
 │   │   ├── cache.py               # TTL 缓存 + 磁盘持久化 + stale-on-error
-│   │   ├── eastmoney.py           # 报价、K 线、全市场快照、财务、资料、资讯
+│   │   ├── barstore.py            # SQLite WAL 日线库、按 symbol/date 索引
+│   │   ├── hub.py                 # 多源日线竞速、熔断与本地回退
+│   │   ├── yahoo.py               # Yahoo 日线、复权与标的搜索
+│   │   ├── cboe.py                # CBOE VIX/VIX9D/3M/6M/1Y/VVIX 官方数据
+│   │   ├── eastmoney.py           # 报价与日线候选、全市场快照、财务、资料、资讯
 │   │   ├── nasdaq.py              # 历史行情、基金/ETF、分析师、股息、备用快照
-│   │   ├── tencent.py             # 报价备用
+│   │   ├── tencent.py             # 报价主源与批量行情
 │   │   ├── sec.py / edgar.py      # EDGAR 索引、XBRL、财务分析、MD&A/风险文本
 │   │   ├── flows.py               # 现金流轻量解析
 │   │   ├── fred.py                # FRED 与通胀/就业/信用/周期派生指标
@@ -230,21 +238,24 @@ us/
 │   │   ├── watchlist.py           # 自选聚合、宽度、相关性与行业
 │   │   ├── funds.py               # 基金身份、N-PORT、497K、风险
 │   │   └── analysis.py            # 技术指标、对比、组合回测与风险
-│   └── routers/                   # market/stocks/watchlist/screener/compare/portfolio/macro/funds
+│   └── routers/                   # market/stocks/watchlist/screener/compare/portfolio/macro/funds/signals/volatility
 └── web/
     ├── index.html
     └── assets/
         ├── css/                   # app、watchlist、macro、portfolio、mda
         ├── js/                    # api/store/technical/charts/ui
-        │   └── views/             # overview/stock/watchlist/screener/.../fund
+        │   └── views/             # overview/signals/vix-section/stock/.../fund
         └── vendor/echarts.min.js
 ```
 
-前端使用 hash 路由：`#/overview`、`#/stock/NVDA`、`#/watchlist`、`#/screener`、`#/compare?symbols=AAPL,MSFT&range=1Y`、`#/portfolio`、`#/macro`、`#/fund/VTSAX`。
+前端使用 hash 路由：`#/overview`、`#/signals`、`#/stock/NVDA`、`#/watchlist`、`#/screener`、`#/compare?symbols=AAPL,MSFT&range=1Y`、`#/portfolio`、`#/macro`、`#/fund/VTSAX`。
 
 ### 性能策略
 
 - 个股首屏复用 `/overview` 内嵌 K 线与指标，切换区间才按需请求；
+- 日线写入 SQLite WAL（`.cache/bars.db`），按 `symbol + date` 建索引；同一标的先读本地，缺失或超过 TTL 才发起网络请求；
+- 无本地命中时 Yahoo、Nasdaq、东方财富并行竞速，先返回有效序列者落库；单源连续失败熔断 90 秒，全部失败回退本地持久化；
+- 实时报价由腾讯批量优先，50 只一批，单标的解析与东方财富 push2 不再位于关键路径；
 - 指标参数化后，短区间仍只取一次同源历史；默认参数不产生额外请求，修改参数时只重算指标；
 - 宏观、财务、文本与基金数据分层缓存；SEC 抓取全局限速，MD&A 首次解析较慢，缓存后为毫秒级；
 - 全市场快照按需加载并单独缓存，市场总览与个股同业不承担全量快照成本；
@@ -263,6 +274,9 @@ us/
 | GET | `/api/market/earnings` | 财报日历 |
 | GET | `/api/search?q=` | 标的搜索 |
 | GET | `/api/quotes?symbols=` | 批量报价 |
+| GET | `/api/signals/overview` | 市场状态条、宽度、轮动、估值、信用、黄金与商品信号 |
+| GET | `/api/signals/correlation` | 前 50 大成分股滚动平均相关性与宽度走势 |
+| GET | `/api/volatility/overview` | CBOE VIX 期限结构、VVIX、已实现波动、风险溢价与压力事件 |
 | GET | `/api/stocks/{symbol}/overview?params=` | 个股聚合数据；可选技术指标参数 JSON |
 | GET | `/api/stocks/{symbol}/chart?range=1Y&params=` | K 线与对齐后的指标序列 |
 | GET | `/api/stocks/{symbol}/financials` | 财务主指标 |

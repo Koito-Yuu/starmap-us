@@ -1,5 +1,4 @@
 import { api } from '../api.js';
-import { store } from '../store.js';
 import * as ui from '../ui.js';
 import * as charts from '../charts.js';
 import {
@@ -12,6 +11,7 @@ import {
   fmtNum,
   fmtPct,
   fmtPrice,
+  isNum,
   tone,
 } from '../utils.js';
 import { asOfBadge, newsList, viewHead } from './common.js';
@@ -23,24 +23,23 @@ export const meta = {
 
 function indexCards(data) {
   if (!data.indices?.length) {
-    return `<div class="panel">${ui.emptyState('指数行情暂不可用', '东方财富与腾讯行情接口均未返回数据，请稍后刷新。')}</div>`;
+    return `<div class="panel">${ui.emptyState('指数行情暂不可用', '公开行情接口暂未返回数据，请稍后刷新。')}</div>`;
   }
   return data.indices
     .map((item) => {
       const change = Number(item.change_pct);
       return `
-        <article class="index-card">
+        <article class="index-card" data-index-card="${esc(item.symbol)}">
           <div class="index-head">
             <span class="index-name">${esc(item.name)}</span>
             <span class="idx-code">${esc(item.symbol)}</span>
           </div>
-          <div class="index-price">${fmtNum(item.price, 2)}</div>
+          <div class="index-price" data-index-price>${fmtNum(item.price, 2)}</div>
           <div class="index-meta">
-            <span class="index-delta ${tone(change)}">
+            <span class="index-delta ${tone(change)}" data-index-delta>
               ${fmtPct(change)}
               <span class="dim">${item.change !== null && item.change !== undefined ? fmtNum(item.change, 2) : ''}</span>
             </span>
-            <span class="index-source">${esc(String(item.source || 'EASTMONEY').toUpperCase())}</span>
           </div>
           <div class="idx-spark" data-spark="${esc(item.symbol)}"></div>
         </article>`;
@@ -125,7 +124,7 @@ function sectorRows(sectors) {
 
 function macroMini(cards) {
   if (!cards?.length) {
-    return ui.emptyState('宏观数据暂不可用', 'FRED 序列暂时没有返回数据。');
+    return ui.emptyState('宏观数据暂不可用', '公开宏观序列暂时没有返回数据。');
   }
   return `<div class="macro-mini-grid">${cards
     .map((item) => {
@@ -160,28 +159,6 @@ function earningsRows(items) {
     .join('')}</div>`;
 }
 
-function watchTile(item, symbol) {
-  if (!item) {
-    return `
-      <article class="watch-tile" data-symbol="${esc(symbol)}">
-        <button class="watch-remove" type="button" data-remove="${esc(symbol)}" title="移出自选">${ui.icon('x', 11)}</button>
-        <div class="w-sym">${esc(symbol)}</div>
-        <div class="w-name">行情暂不可用</div>
-        <div class="w-price"><span>—</span><span class="w-chg flat">—</span></div>
-      </article>`;
-  }
-  return `
-    <article class="watch-tile" data-symbol="${esc(item.symbol)}">
-      <button class="watch-remove" type="button" data-remove="${esc(item.symbol)}" title="移出自选">${ui.icon('x', 11)}</button>
-      <div class="w-sym">${esc(item.symbol)}</div>
-      <div class="w-name">${esc(item.name || '')}</div>
-      <div class="w-price">
-        <span>${fmtPrice(item.price)}</span>
-        <span class="w-chg ${tone(item.change_pct)}">${fmtPct(item.change_pct)}</span>
-      </div>
-    </article>`;
-}
-
 export async function mount(root, params, ctx) {
   const { signal, isActive, navigate } = ctx;
   let data;
@@ -203,7 +180,7 @@ export async function mount(root, params, ctx) {
   );
   const warnings = ui.warnBanner(data.warnings || []);
   const actions = `
-    ${asOfBadge(data.as_of)}
+    <span data-overview-asof>${asOfBadge(data.as_of)}</span>
     <span class="pill ${status.state === 'open' ? 'positive' : 'neutral'}">${esc(status.label || '休市')}</span>
     <a class="btn small" href="#/screener">${ui.icon('filter', 13)}智能选股</a>`;
 
@@ -225,7 +202,6 @@ export async function mount(root, params, ctx) {
             <div class="panel-head">
               <div class="panel-title">
                 市场热力图
-                <span class="tag">${esc(universe.source === 'nasdaq_screener' ? 'NASDAQ SCREENER' : universe.source === 'eastmoney+nasdaq' ? 'EASTMONEY + NASDAQ' : 'EASTMONEY')}</span>
                 <span class="sub">按市值加权 · 点击进入个股</span>
               </div>
               <div class="panel-actions">
@@ -253,19 +229,6 @@ export async function mount(root, params, ctx) {
               }
             </div>
           </section>
-
-          <section class="panel watchlist-panel">
-            <div class="panel-head">
-              <div class="panel-title">自选股 <span class="sub">保存在本地浏览器</span></div>
-              <div class="panel-actions">
-                <form class="watch-add" data-watch-form>
-                  <input name="symbol" type="text" placeholder="添加代码" maxlength="12" autocomplete="off" spellcheck="false" aria-label="添加自选代码">
-                  <button type="submit" title="添加自选">${ui.icon('plus', 13)}</button>
-                </form>
-              </div>
-            </div>
-            <div class="watch-grid" data-watch-grid>${ui.loadingInline('加载自选行情')}</div>
-          </section>
         </div>
 
         <div class="col-stack col-side">
@@ -292,7 +255,7 @@ export async function mount(root, params, ctx) {
 
           <section class="panel">
             <div class="panel-head">
-              <div class="panel-title">宏观快照 <span class="sub">FRED</span></div>
+              <div class="panel-title">宏观快照 <span class="sub">公开宏观数据</span></div>
               <div class="panel-actions"><a class="btn small ghost" href="#/macro">宏观雷达</a></div>
             </div>
             <div class="panel-body">${macroMini(data.macro)}</div>
@@ -320,7 +283,7 @@ export async function mount(root, params, ctx) {
 
       <section class="panel section-gap">
         <div class="panel-head">
-          <div class="panel-title">市场快讯 <span class="sub">东方财富 7×24</span></div>
+          <div class="panel-title">市场快讯 <span class="sub">公开资讯 · 持续更新</span></div>
           <div class="panel-actions"><span class="badge">实时滚动</span></div>
         </div>
         <div class="panel-body">${newsList(data.news, { limit: 10 })}</div>
@@ -328,9 +291,54 @@ export async function mount(root, params, ctx) {
     </section>`;
 
   const heatmapEl = $('[data-heatmap]', root);
-  if (heatmapEl) {
-    charts.treemap(heatmapEl, data.heatmap, { onSelect: (symbol) => navigate(symbol) });
+  const paintHeatmap = (items) => {
+    if (!heatmapEl || !items?.length) return;
+    charts.treemap(heatmapEl, items, { onSelect: (symbol) => navigate(symbol) });
+  };
+  paintHeatmap(data.heatmap);
+
+  let heatToken = 0;
+  function paintIndexQuotes(items) {
+    (items || []).forEach((item) => {
+      const card = root.querySelector(`[data-index-card="${item.symbol}"]`);
+      if (!card) return;
+      const change = Number(item.change_pct);
+      const price = card.querySelector('[data-index-price]');
+      if (price && isNum(item.price)) price.textContent = fmtNum(item.price, 2);
+      const delta = card.querySelector('[data-index-delta]');
+      if (delta && isNum(change)) {
+        delta.className = `index-delta ${tone(change)}`;
+        delta.innerHTML = `${fmtPct(change)} <span class="dim">${isNum(item.change) ? fmtNum(item.change, 2) : ''}</span>`;
+      }
+    });
   }
+
+  async function refreshHeatmap() {
+    if (!isActive() || document.hidden || !heatmapEl) return;
+    const token = ++heatToken;
+    try {
+      const latest = await api.get('/api/market/overview', { signal, timeout: 60000 });
+      if (!isActive() || token !== heatToken || !latest.heatmap?.length) return;
+      paintHeatmap(latest.heatmap);
+      paintIndexQuotes(latest.indices);
+      if (latest.sparklines && Object.keys(latest.sparklines).length) {
+        const trend = $('[data-index-chart]', root);
+        if (trend) charts.normalizedIndexChart(trend, latest.sparklines);
+        $$('[data-spark]', root).forEach((el) => {
+          const values = latest.sparklines?.[el.dataset.spark];
+          const index = (latest.indices || []).find((item) => item.symbol === el.dataset.spark);
+          if (Array.isArray(values) && values.length > 2) {
+            charts.sparkline(el, values, Number(index?.change_pct) >= 0);
+          }
+        });
+      }
+      const asOf = $('[data-overview-asof]', root);
+      if (asOf) asOf.innerHTML = asOfBadge(latest.as_of);
+    } catch (error) {
+      if (error?.name !== 'AbortError') console.info('heatmap refresh skipped', error?.message || error);
+    }
+  }
+  const heatTimer = window.setInterval(refreshHeatmap, 60 * 1000);
   const trendEl = $('[data-index-chart]', root);
   if (trendEl) charts.normalizedIndexChart(trendEl, data.sparklines);
 
@@ -346,64 +354,6 @@ export async function mount(root, params, ctx) {
   const breadthEl = $('[data-breadth]', root);
   if (breadthEl) charts.breadthGauge(breadthEl, data.breadth?.up_ratio);
 
-  let watchToken = 0;
-
-  async function loadWatch() {
-    const grid = $('[data-watch-grid]', root);
-    if (!grid) return;
-    const symbols = store.watchlist();
-    const token = ++watchToken;
-    if (!symbols.length) {
-      grid.innerHTML = ui.emptyState('自选列表为空', '在左侧自选面板或右上角输入股票代码，添加你关注的标的。');
-      return;
-    }
-    grid.innerHTML = ui.loadingInline('加载自选行情');
-    try {
-      const payload = await api.get(`/api/quotes?symbols=${encodeURIComponent(symbols.join(','))}`, {
-        signal,
-        timeout: 45000,
-      });
-      if (!isActive() || token !== watchToken) return;
-      const lookup = new Map((payload.items || []).map((item) => [item.symbol, item]));
-      grid.innerHTML = symbols.map((symbol) => watchTile(lookup.get(symbol), symbol)).join('');
-    } catch (error) {
-      if (error?.name === 'AbortError' || token !== watchToken) return;
-      grid.innerHTML = ui.errorPanel(error.message || '自选行情加载失败');
-      ui.bindRetry(grid, loadWatch);
-    }
-  }
-
-  const watchForm = $('[data-watch-form]', root);
-  watchForm?.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const input = watchForm.querySelector('input[name="symbol"]');
-    const code = String(input?.value || '').trim().toUpperCase();
-    if (!/^[A-Z0-9.\-]{1,12}$/.test(code)) {
-      ui.toast('请输入有效的美股代码，例如 NVDA', 'warn');
-      return;
-    }
-    if (store.isWatched(code)) {
-      ui.toast(`${code} 已在自选列表中`, 'info');
-      return;
-    }
-    try {
-      const payload = await api.get(`/api/quotes?symbols=${encodeURIComponent(code)}`, {
-        signal,
-        timeout: 30000,
-      });
-      if (!payload.items?.length) {
-        ui.toast(`未找到代码 ${code} 的行情`, 'error');
-        return;
-      }
-      store.addWatch(code);
-      if (input) input.value = '';
-      ui.toast(`已添加 ${code} 到自选`, 'success');
-    } catch (error) {
-      if (error?.name === 'AbortError') return;
-      ui.toast(error.message || '添加自选失败', 'error');
-    }
-  });
-
   $$('[data-movers-tabs] button', root).forEach((button) => {
     button.addEventListener('click', () => {
       $$('[data-movers-tabs] button', root).forEach((item) => item.classList.toggle('active', item === button));
@@ -414,14 +364,6 @@ export async function mount(root, params, ctx) {
   });
 
   root.addEventListener('click', (event) => {
-    const remove = event.target.closest('[data-remove]');
-    if (remove) {
-      event.stopPropagation();
-      const symbol = remove.dataset.remove;
-      store.removeWatch(symbol);
-      ui.toast(`已移出 ${symbol}`, 'info', 1800);
-      return;
-    }
     const macro = event.target.closest('[data-macro]');
     if (macro) {
       navigate(`#/macro?series=${encodeURIComponent(macro.dataset.macro)}`);
@@ -432,11 +374,5 @@ export async function mount(root, params, ctx) {
     if (target?.dataset.symbol) navigate(target.dataset.symbol);
   });
 
-  const onWatchStore = (event) => {
-    if (event.detail?.type === 'watchlist') loadWatch();
-  };
-  window.addEventListener('starmap:store', onWatchStore);
-
-  loadWatch();
-  return () => window.removeEventListener('starmap:store', onWatchStore);
+  return () => window.clearInterval(heatTimer);
 }

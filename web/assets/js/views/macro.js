@@ -1,439 +1,942 @@
 import { api } from '../api.js';
 import * as ui from '../ui.js';
 import * as charts from '../charts.js';
-import { $, esc, fmtDate, fmtNum, tone } from '../utils.js';
+import { $, esc, fmtDate, fmtNum, safeUrl } from '../utils.js';
 import { asOfBadge, viewHead } from './common.js';
 
 export const meta = {
-  title: '宏观雷达',
-  eyebrow: 'MACRO RADAR',
+  title: '宏观研究',
+  eyebrow: 'MACRO RESEARCH',
 };
 
-const SERIES_META = [
-  { id: 'DGS3MO', label: '3 个月美债收益率', unit: '%', group: '利率与利差' },
-  { id: 'DGS2', label: '2 年期美债收益率', unit: '%', group: '利率与利差' },
-  { id: 'DGS5', label: '5 年期美债收益率', unit: '%', group: '利率与利差' },
-  { id: 'DGS10', label: '10 年期美债收益率', unit: '%', group: '利率与利差' },
-  { id: 'DGS30', label: '30 年期美债收益率', unit: '%', group: '利率与利差' },
-  { id: 'T10Y2Y', label: '10Y-2Y 利差', unit: '%', group: '利率与利差' },
-  { id: 'T10Y3M', label: '10Y-3M 利差', unit: '%', group: '利率与利差' },
-  { id: 'DFII10', label: '10 年期实际收益率', unit: '%', group: '利率与利差' },
-  { id: 'T10YIE', label: '10 年期盈亏平衡通胀', unit: '%', group: '利率与利差' },
-  { id: 'T5YIFR', label: '5y5y 远期通胀预期', unit: '%', group: '利率与利差' },
-  { id: 'FEDFUNDS', label: '联邦基金利率', unit: '%', group: '利率与利差' },
-  { id: 'DFEDTARU', label: '联邦基金目标区间上限', unit: '%', group: '美联储政策' },
-  { id: 'DFEDTARL', label: '联邦基金目标区间下限', unit: '%', group: '美联储政策' },
-  { id: 'EFFR', label: '有效联邦基金利率 EFFR', unit: '%', group: '美联储政策' },
-  { id: 'SOFR', label: '担保隔夜融资利率 SOFR', unit: '%', group: '美联储政策' },
-  { id: 'IORB', label: '准备金余额利率 IORB', unit: '%', group: '美联储政策' },
-  { id: 'RRPONTSYD', label: '隔夜逆回购规模', unit: '十亿美元', group: '美联储政策' },
-  { id: 'WRESBAL', label: '银行准备金余额', unit: '十亿美元', group: '美联储政策' },
-  { id: 'CPIAUCSL', label: 'CPI 同比', unit: '%', group: '通胀' },
-  { id: 'CPILFESL', label: '核心 CPI 同比', unit: '%', group: '通胀' },
-  { id: 'PCEPILFE', label: '核心 PCE 同比', unit: '%', group: '通胀' },
-  { id: 'UNRATE', label: '美国失业率', unit: '%', group: '就业' },
-  { id: 'ICSA', label: '初请失业金人数', unit: '人', group: '就业' },
-  { id: 'PAYEMS', label: '非农就业人数', unit: '千人', group: '就业' },
-  { id: 'CFNAI', label: '芝加哥联储全国活动指数', unit: '', group: '增长与房地产' },
-  { id: 'PERMIT', label: '新屋许可', unit: '千套', group: '增长与房地产' },
-  { id: 'GDPC1', label: '美国实际 GDP 同比', unit: '%', group: '增长与房地产' },
-  { id: 'UMCSENT', label: '密歇根消费者信心', unit: '', group: '增长与房地产' },
-  { id: 'BAMLH0A0HYM2', label: '美国高收益债 OAS', unit: '%', group: '信用与流动性' },
-  { id: 'BAA10Y', label: 'Baa-10Y 信用利差', unit: '%', group: '信用与流动性' },
-  { id: 'NFCI', label: '芝加哥联储金融条件', unit: '', group: '信用与流动性' },
-  { id: 'M2SL', label: 'M2 货币供应', unit: '十亿美元', group: '信用与流动性' },
-  { id: 'WALCL', label: '美联储总资产', unit: '百万美元', group: '信用与流动性' },
-  { id: 'VIXCLS', label: 'VIX 恐慌指数', unit: '', group: '市场' },
-  { id: 'DTWEXBGS', label: '美元指数（广义）', unit: '', group: '市场' },
+const RANGE_YEARS = [5, 10];
+const FRED_CSV = 'FRED fredgraph.csv';
+const FRED_BASE = 'https://fred.stlouisfed.org/series/';
+
+const CARD_CONFIG = [
+  { id: 'CFNAIMA3', label: 'CFNAIMA3 · 全国活动', frequency: '月频', digits: 2 },
+  { id: 'PCEPILFE', label: '核心 PCE 同比', frequency: '月频', digits: 2 },
+  { id: 'UNRATE', label: 'UNRATE · 失业率', frequency: '月频', digits: 1 },
+  { id: 'DFEDTARU', label: '联邦基金目标区间', frequency: '日频', digits: 2 },
+  { id: 'DFII10', label: 'DFII10 · 10Y 实际收益率', frequency: '日频', digits: 2 },
+  { id: 'NFCI', label: 'NFCI · 金融条件', frequency: '周频', digits: 2 },
 ];
-const SERIES_MAP = Object.fromEntries(SERIES_META.map((item) => [item.id, item]));
-const YEARS = [1, 3, 5, 10, 20, 40];
-const THRESHOLDS = { T10Y2Y: 0, T10Y3M: 0, VIXCLS: 30, NFCI: 0, CFNAI: 0 };
-const COLORS = {
-  T10Y2Y: '#8b93ff', T10Y3M: '#5ad1ff', CPIAUCSL: '#f0b35a', CPILFESL: '#f65c6c',
-  PCEPILFE: '#c084fc', VIXCLS: '#f0b35a', DTWEXBGS: '#4fd1c5', GDPC1: '#8b93ff',
-  UNRATE: '#5ad1ff', ICSA: '#f0b35a', PAYEMS: '#34d399', CFNAI: '#4fd1c5',
-  PERMIT: '#8b93ff', BAMLH0A0HYM2: '#f65c6c', BAA10Y: '#f0b35a', NFCI: '#4fd1c5', M2SL: '#8b93ff',
-  WALCL: '#f0b35a', DFII10: '#f0b35a', T10YIE: '#4fd1c5', T5YIFR: '#8b93ff',
-  DFEDTARU: '#5ad1ff', DFEDTARL: '#8b93ff', EFFR: '#f0b35a', SOFR: '#4fd1c5', IORB: '#c084fc',
-  RRPONTSYD: '#8b93ff', WRESBAL: '#f0b35a',
-};
 
-function seriesOptions(selected) {
-  const groups = Array.from(new Set(SERIES_META.map((item) => item.group)));
-  return groups.map((group) => `<optgroup label="${esc(group)}">${SERIES_META.filter((item) => item.group === group)
-    .map((item) => `<option value="${item.id}" ${item.id === selected ? 'selected' : ''}>${esc(item.label)}</option>`)
-    .join('')}</optgroup>`).join('');
+
+function isValue(value) {
+  return value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
 }
 
-function macroCard(card) {
-  const digits = card.decimals ?? 2;
-  const deltaTone = card.delta === null || card.delta === undefined ? 'flat' : tone(card.delta);
-  const deltaText = card.delta === null || card.delta === undefined ? '—' : `${card.delta > 0 ? '+' : ''}${fmtNum(card.delta, digits)}`;
-  const cardTargets = { HY_OAS: 'BAMLH0A0HYM2', CFNAI_3M: 'CFNAI' };
-  const target = cardTargets[card.id] || (SERIES_MAP[card.id] ? card.id : '');
-  return `<button type="button" class="macro-card" ${target ? `data-series="${esc(target)}"` : 'disabled'} title="查看 ${esc(card.label)} 历史序列">
-    <div class="mc-label">${esc(card.label)}</div>
-    <div class="mc-value">${fmtNum(card.value, digits)}<small>${esc(card.unit === 'index' ? '' : card.unit || '')}</small></div>
-    <div class="mc-foot"><span class="mc-delta">${esc(card.delta_label || '较上期')} <b class="${deltaTone}">${deltaText}</b></span><span>${esc(fmtDate(card.as_of, 'month'))}</span></div>
+function hasPoints(points) {
+  return Array.isArray(points) && points.some((point) => isValue(point?.v));
+}
+
+function hasCurvePoints(points) {
+  return Array.isArray(points) && points.some((point) => isValue(point?.value));
+}
+
+function signed(value, digits = 2, suffix = '') {
+  if (!isValue(value)) return '—';
+  return `${Number(value) > 0 ? '+' : ''}${fmtNum(value, digits)}${suffix}`;
+}
+
+function externalLink(url, label, className = '') {
+  const safe = safeUrl(url);
+  if (!safe) return '';
+  return `<a class="${esc(className)}" href="${esc(safe)}" target="_blank" rel="noopener noreferrer">${esc(label)} ${ui.icon('external', 11)}</a>`;
+}
+
+function rangeSwitch(zone, active) {
+  return `<div class="macro-range" data-range-group="${esc(zone)}" role="group" aria-label="${esc(zone)} 研究区时间范围">${RANGE_YEARS
+    .map((years) => `<button type="button" data-zone-range="${esc(zone)}" data-years="${years}" class="${years === active ? 'active' : ''}" aria-pressed="${years === active}">${years} 年</button>`)
+    .join('')}</div>`;
+}
+
+function sectionHead(title, sub, zone, active) {
+  return `<div class="signal-section macro-section-head"><div><h2>${esc(title)}</h2><span>${esc(sub)}</span></div>${rangeSwitch(zone, active)}</div>`;
+}
+
+function panel({ title, sub = '', body = '', actions = '', className = '' }) {
+  return `<section class="panel macro-panel ${esc(className)}"><div class="panel-head"><div class="panel-title">${esc(title)}${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</div>${actions ? `<div class="panel-actions">${actions}</div>` : ''}</div><div class="panel-body">${body}</div></section>`;
+}
+
+function chartDiv(key, className = '') {
+  return `<div class="chart macro-chart ${esc(className)}" data-chart="${esc(key)}"></div>`;
+}
+
+function macroCard(config, card, data) {
+  const current = card || {};
+  const digits = current.decimals ?? config.digits;
+  let value = fmtNum(current.value, digits);
+  let unit = current.unit === 'index' ? '' : current.unit || '';
+  let detail = '';
+  let deltaSuffix = '';
+  if (config.id === 'CFNAIMA3') {
+    detail = '0 为趋势中性；−0.70 为历史观察参考';
+  } else if (config.id === 'PCEPILFE') {
+    const annualized = data.inflation?.core_pce_3m_annualized;
+    const annualizedDate = data.inflation?.as_of?.core_pce_3m_annualized;
+    detail = `3 个月年化 ${fmtNum(annualized, 2)}% · 观测 ${fmtDate(annualizedDate)}`;
+    deltaSuffix = 'pp';
+  } else if (config.id === 'UNRATE') {
+    detail = `官方 Sahm ${fmtNum(current.sahm, 2)}pp · 观测 ${fmtDate(current.sahm_as_of)}`;
+    deltaSuffix = 'pp';
+  } else if (config.id === 'DFEDTARU') {
+    const lower = current.target_lower ?? data.policy?.target_lower;
+    const upper = current.target_upper ?? data.policy?.target_upper;
+    const effective = current.effective ?? data.policy?.effective;
+    value = isValue(lower) && isValue(upper) ? `${fmtNum(lower, 2)}%–${fmtNum(upper, 2)}%` : '—';
+    unit = '';
+    detail = `EFFR ${fmtNum(effective, 2)}% · 观测 ${fmtDate(current.effective_as_of ?? data.policy?.series_as_of?.effective)}`;
+    deltaSuffix = 'pp';
+  } else if (config.id === 'DFII10') {
+    detail = '10 年期通胀保值国债实际收益率';
+    deltaSuffix = 'pp';
+  } else if (config.id === 'NFCI') {
+    detail = '0 为长期均值；变化按四个周度观测计算';
+  }
+  const delta = signed(current.delta, digits, deltaSuffix);
+  const deltaLabel = config.id === 'DFEDTARU' ? `中值${current.delta_label || '较上期'}` : current.delta_label || '较上期';
+  return `<button type="button" class="macro-card" data-macro-card="${esc(config.id)}" aria-expanded="false" aria-controls="macro-card-drawer">
+    <span class="mc-chevron" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span>
+    <span class="mc-top"><span class="mc-label">${esc(config.label)}</span><span class="mc-frequency">${esc(config.frequency)}</span></span>
+    <span class="mc-value">${esc(value)}${unit ? `<small>${esc(unit)}</small>` : ''}</span>
+    <span class="mc-detail">${esc(detail)}</span>
+    <span class="mc-foot"><span>${esc(deltaLabel)} <b>${esc(delta)}</b></span><span data-card-obs="${esc(config.id)}">观测 ${esc(fmtDate(current.as_of))}</span></span>
   </button>`;
 }
 
-function panel({ title, sub = '', body, tag = 'FRED' }) {
-  return `<section class="panel"><div class="panel-head"><div class="panel-title">${esc(title)} ${sub ? `<span class="sub">${esc(sub)}</span>` : ''} <span class="tag">${esc(tag)}</span></div></div><div class="chart-body">${body}</div></section>`;
-}
-
-function hasPoints(points) { return Array.isArray(points) && points.length > 1; }
-function sectionHead(title, sub) { return `<div class="macro-section-head"><div><span>${esc(title)}</span><small>${esc(sub)}</small></div></div>`; }
-
-function weatherCard({ label, value, sub, detail, level = 'neutral' }) {
-  return `<div class="macro-weather-card ${esc(level)}"><span>${esc(label)}</span><strong>${value}</strong><small>${esc(sub)}</small><p>${esc(detail || '')}</p></div>`;
-}
-
-const WATCH_LABELS = { triggered: '触发', watch: '观察', clear: '未触发', unknown: '数据不足' };
-const WATCH_TONES = { triggered: 'danger', watch: 'warning', clear: 'ok', unknown: 'neutral' };
-
 function recessionWatch(rows) {
-  if (!rows?.length) return ui.emptyState('监控项暂不可用', 'FRED 未返回足够的宏观数据。');
-  return `<div class="macro-watch-list">${rows.map((item) => {
-    const status = WATCH_LABELS[item.status] || WATCH_LABELS.unknown;
-    const level = WATCH_TONES[item.status] || 'neutral';
-    const raw = item.value === null || item.value === undefined ? '—' : item.value;
-    return `<div class="macro-watch-row ${level}" title="${esc(item.threshold_note || '')}">
-      <span class="macro-watch-mark"></span>
-      <div class="macro-watch-copy"><b>${esc(item.label)}</b><small>${esc(item.detail || item.threshold_note || '')}</small></div>
-      <strong>${esc(String(raw))}${esc(item.unit || '')}</strong><em>${esc(status)}</em>
-    </div>`;
-  }).join('')}</div>`;
+  const allowed = ['sahm', 'cfnai_3m', 'curve_10y3m'];
+  const list = allowed.map((id) => (rows || []).find((item) => item.id === id)).filter(Boolean);
+  if (!list.length) return ui.emptyState('衰退观察证据暂不可用', 'Sahm、CFNAIMA3 与 10Y−3M 利差均未返回有效观测。');
+  return `<div class="macro-watch-list">${list.map((item) => `<article class="macro-watch-row">
+    <h3>${esc(item.label)}</h3>
+    <p>${esc(item.detail || '当前观测暂不可用。')}</p>
+    <p>${esc(item.threshold_note || '仅作为独立证据，不构成确定预测。')}</p>
+    <div class="macro-watch-date"><span>各自观测期</span><b>${esc(fmtDate(item.as_of))}</b></div>
+  </article>`).join('')}</div>`;
 }
 
-function metricPill(label, value, unit = '', toneClass = '') {
-  return `<span class="macro-metric-pill"><span>${esc(label)}</span><b class="${esc(toneClass)}">${value}${esc(unit)}</b></span>`;
+function inlineStats(items) {
+  return `<dl class="macro-inline-stats">${items.map((item) => `<div><dt>${esc(item.label)}</dt><dd>${esc(item.value)}</dd><dd class="macro-stat-date">观测 ${esc(fmtDate(item.asOf))}</dd></div>`).join('')}</dl>`;
 }
 
-function fomcTile(label, value, sub) {
-  return `<div class="fomc-tile"><span>${esc(label)}</span><strong>${value}</strong><small>${esc(sub)}</small></div>`;
-}
-
-function signedPp(value, digits = 2) {
-  if (value === null || value === undefined || !Number.isFinite(Number(value))) return '—';
-  const number = Number(value);
-  return `${number > 0 ? '+' : ''}${fmtNum(number, digits)}pp`;
+function fomcDocumentLink(url, label, date = '') {
+  const link = externalLink(url, `${label}${date ? ` · ${date}` : ''}`);
+  return link || `<span class="fomc-link-empty">${esc(label)}暂不可用</span>`;
 }
 
 function fomcSection(data) {
   const fomc = data.fomc || {};
-  const policy = fomc.policy || data.policy || {};
-  const balance = policy.balance_sheet || {};
   const next = fomc.next_meeting;
   const statement = fomc.latest_statement;
-  const upcoming = (fomc.upcoming || []).slice(0, 4);
-  const recent = (fomc.recent || []).filter((item) => item.statement_url).slice(0, 6);
-  const corridor = data.series?.policy_corridor || {};
-  const target = policy.target_lower !== null && policy.target_lower !== undefined && policy.target_upper !== null && policy.target_upper !== undefined
-    ? `${fmtNum(policy.target_lower, 2)}%–${fmtNum(policy.target_upper, 2)}%`
-    : '—';
-  const mid = policy.target_mid !== null && policy.target_mid !== undefined ? `${fmtNum(policy.target_mid, 3)}%` : '—';
-  const realPolicy = policy.real_policy_pce !== null && policy.real_policy_pce !== undefined ? `${fmtNum(policy.real_policy_pce, 2)}%` : '—';
-  const meetingLabel = next?.date
-    ? `${Number(next.date.slice(5, 7))} 月 ${esc(next.day_range || next.date.slice(8))} 日`
-    : '—';
-  const meetingDays = next?.days_until === null || next?.days_until === undefined ? '' : `${next.days_until} 天后`;
+  const minutesUrl = fomc.latest_minutes?.url || statement?.minutes_url;
+  const minutesDate = fomc.latest_minutes?.date || statement?.date;
   const sepUrl = statement?.sep_url || fomc.latest_sep?.url;
   const sepDate = statement?.sep_url ? statement.date : fomc.latest_sep?.date;
-  const links = statement ? [
-    statement.url ? `<a href="${esc(statement.url)}" target="_blank" rel="noopener noreferrer">声明原文 ${ui.icon('external', 11)}</a>` : '',
-    statement.implementation_note_url ? `<a href="${esc(statement.implementation_note_url)}" target="_blank" rel="noopener noreferrer">实施说明</a>` : '',
-    statement.minutes_url ? `<a href="${esc(statement.minutes_url)}" target="_blank" rel="noopener noreferrer">会议纪要</a>` : '',
-    sepUrl ? `<a href="${esc(sepUrl)}" target="_blank" rel="noopener noreferrer">SEP / 点阵图${sepDate ? ` (${esc(sepDate)})` : ''}</a>` : '',
-  ].filter(Boolean).join('') : '';
+  const recent = (fomc.recent || []).filter((item) => item.statement_url).slice(0, 6);
+  const upcoming = (fomc.upcoming || []).slice(0, 4);
+  const meetingLabel = next?.date
+    ? `${Number(next.date.slice(5, 7))} 月 ${next.day_range || next.date.slice(8)} 日`
+    : '—';
+  const daysLabel = next?.days_until === null || next?.days_until === undefined
+    ? '—'
+    : `${next.days_until} 天后`;
   const upcomingRows = upcoming.length
-    ? upcoming.map((item) => `<div class="fomc-upcoming-row">
-        <span>${esc(item.date)}</span>
-        <b>${Number(item.date.slice(5, 7))} 月 ${esc(item.day_range || item.date.slice(8))} 日</b>
-        <em>${item.days_until === null || item.days_until === undefined ? '—' : `${item.days_until} 天`}</em>
-        ${item.has_projections ? '<i>SEP</i>' : ''}
-      </div>`).join('')
+    ? upcoming.map((item) => {
+        const label = `${Number(item.date.slice(5, 7))} 月 ${item.day_range || item.date.slice(8)} 日`;
+        const days = item.days_until === null || item.days_until === undefined ? '—' : `${item.days_until} 天`;
+        return `<div class="fomc-upcoming-row"><span>${esc(item.date)}</span><b>${esc(label)}</b><em>${days}</em>${item.has_projections ? '<i>SEP</i>' : ''}</div>`;
+      }).join('')
     : '<p class="fomc-empty">官方日历暂未返回未来会议。</p>';
-  return `${sectionHead('美联储与 FOMC', '政策走廊、官方会议与最近声明')}
-    <div class="fomc-grid">
-      <section class="panel fomc-policy-card">
-        <div class="panel-head">
-          <div class="panel-title">政策走廊 <span class="sub">目标区间与短端利率</span></div>
-          <div class="panel-actions"><span class="badge">FRED · 官方</span></div>
-        </div>
-        <div class="panel-body">
-          <div class="fomc-tiles">
-            ${fomcTile('目标区间', target, `中值 ${mid}`)}
-            ${fomcTile('有效利率 EFFR', policy.effective !== null && policy.effective !== undefined ? `${fmtNum(policy.effective, 2)}%` : '—', `SOFR ${policy.sofr !== null && policy.sofr !== undefined ? `${fmtNum(policy.sofr, 2)}%` : '—'} · IORB ${policy.iorb !== null && policy.iorb !== undefined ? `${fmtNum(policy.iorb, 2)}%` : '—'}`)}
-            ${fomcTile('实际政策利率', realPolicy, `目标中值 − 核心 PCE ${policy.core_pce_yoy !== null && policy.core_pce_yoy !== undefined ? `${fmtNum(policy.core_pce_yoy, 2)}%` : '—'}`)}
-            ${fomcTile('目标区间变化', signedPp(policy.target_change_12m), `6 个月 ${signedPp(policy.target_change_6m)}`)}
+  const voteLine = statement?.vote || statement?.dissent
+    ? `<div class="fomc-vote">${statement.vote ? `投票 ${esc(statement.vote)}` : ''}${statement.dissent ? `<span>${esc(statement.dissent)}</span>` : ''}</div>`
+    : '';
+  return panel({
+    title: 'FOMC 官方文件与日历',
+    sub: '未来会议、最近声明与官方文件；不推算点阵图',
+    className: 'fomc-panel',
+    actions: externalLink(fomc.source_url || 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm', '官方日历', 'btn small ghost'),
+    body: `<div class="fomc-layout">
+      <div class="fomc-primary">
+        <div class="fomc-next"><span>下一次会议</span><strong>${esc(meetingLabel)}</strong><small>${esc(next?.date || '—')}</small><b>${esc(daysLabel)}</b></div>
+        <div class="fomc-upcoming-head"><span>未来会议</span><small>SEP 为季度预测会议</small></div>
+        <div class="fomc-upcoming">${upcomingRows}</div>
+      </div>
+      <div class="fomc-secondary">
+        <div class="fomc-statement">
+          <div class="fomc-statement-head"><span>最近声明</span><small>${esc(statement?.date || '—')}</small></div>
+          ${statement?.excerpt ? `<p class="fomc-excerpt">${esc(statement.excerpt)}</p>` : '<p class="fomc-empty">最近声明暂不可用。</p>'}
+          ${voteLine}
+          <div class="fomc-documents">
+            ${fomcDocumentLink(statement?.url, '声明原文', statement?.date)}
+            ${fomcDocumentLink(minutesUrl, '会议纪要', minutesDate)}
+            ${fomcDocumentLink(sepUrl, 'SEP / 点阵图', sepDate)}
           </div>
-          <div class="chart" data-fomc-corridor style="height:226px"></div>
-          <div class="fomc-balance-strip">
-            <div><span>联储总资产</span><b>${balance.total_assets_trillion !== null && balance.total_assets_trillion !== undefined ? `$${fmtNum(balance.total_assets_trillion, 2)}T` : '—'}</b><small>${balance.total_assets_change_13w_bn !== null && balance.total_assets_change_13w_bn !== undefined ? `13 周 ${signedPp(balance.total_assets_change_13w_bn, 1).replace('pp', 'B')}` : '13 周变化暂无'}</small></div>
-            <div><span>银行准备金</span><b>${balance.reserves_trillion !== null && balance.reserves_trillion !== undefined ? `$${fmtNum(balance.reserves_trillion, 2)}T` : '—'}</b><small>${balance.reserves_change_13w_bn !== null && balance.reserves_change_13w_bn !== undefined ? `13 周 ${signedPp(balance.reserves_change_13w_bn, 1).replace('pp', 'B')}` : '13 周变化暂无'}</small></div>
-            <div><span>隔夜逆回购</span><b>${balance.on_rrp_bn !== null && balance.on_rrp_bn !== undefined ? `$${fmtNum(balance.on_rrp_bn, 0)}B` : '—'}</b><small>${esc(balance.as_of || '—')}</small></div>
-          </div>
-          <p class="fomc-note">${esc(policy.note || '目标区间与短端利率来自 FRED 官方发布值。')} ${hasPoints(corridor.target_upper) ? '折线展示目标上下限、EFFR 与 SOFR。' : ''}</p>
-          <div class="fomc-recent-head"><span>最近会议</span><small>官方声明</small></div>
-          <div class="fomc-recent">${recent.length
-            ? recent.map((item) => `<a href="${esc(item.statement_url)}" target="_blank" rel="noopener noreferrer"><span>${esc(item.date)}</span><b>${Number(item.date.slice(5, 7))} 月 ${esc(item.day_range || item.date.slice(8))} 日</b><i>${item.has_projections ? 'SEP' : ''}</i>${ui.icon('external', 11)}</a>`).join('')
-            : '<p class="fomc-empty">暂无已发布声明。</p>'}</div>
         </div>
-      </section>
-      <section class="panel fomc-meeting-card">
-        <div class="panel-head">
-          <div class="panel-title">FOMC 日历 <span class="sub">Federal Reserve Board</span></div>
-          <div class="panel-actions"><a class="btn small ghost" href="${esc(fomc.source_url || 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm')}" target="_blank" rel="noopener noreferrer">官方日历 ${ui.icon('external', 11)}</a></div>
-        </div>
-        <div class="panel-body">
-          <div class="fomc-next">
-            <div><span>下一次会议</span><strong>${meetingLabel}</strong><small>${esc(next?.date || '—')}</small></div>
-            <em>${esc(meetingDays)}</em>
-          </div>
-          <div class="fomc-upcoming-head"><span>未来会议</span><small>SEP 标记为季度预测会议</small></div>
-          <div class="fomc-upcoming">${upcomingRows}</div>
-          <div class="fomc-statement">
-            <div class="fomc-statement-head"><span>最近声明</span><small>${esc(statement?.date || '—')} · 英文原文</small></div>
-            ${statement
-              ? `<p class="fomc-decision">${esc(statement.excerpt || statement.decision || '官方声明已发布。')}</p>
-                 ${statement.vote || statement.dissent ? `<div class="fomc-vote">${statement.vote ? `投票 ${esc(statement.vote)}` : ''}${statement.dissent ? `<span>${esc(statement.dissent)}</span>` : ''}</div>` : ''}
-                 <div class="fomc-links">${links}</div>`
-              : `<p class="fomc-empty">最近声明暂不可用，可通过官方日历查看。</p>`}
-          </div>
-          ${fomc.latest_minutes?.url ? `<p class="fomc-minutes">最近纪要：<a href="${esc(fomc.latest_minutes.url)}" target="_blank" rel="noopener noreferrer">${esc(fomc.latest_minutes.date)}${fomc.latest_minutes.released ? ` · 发布于 ${esc(fomc.latest_minutes.released)}` : ''}</a></p>` : ''}
-          <div class="fomc-cadence"><span>发布节奏</span><p>声明在会议结束日 14:00 ET 发布；会议纪要通常约三周后发布；SEP 预测在每年 3、6、9、12 月会议后发布。</p></div>
-          <p class="fomc-note">${esc(fomc.note || '会议日期、声明与纪要来自 Federal Reserve Board；点阵图仅链接官方 SEP，不在本项目内推算。')}</p>
-        </div>
-      </section>
-    </div>`;
+      </div>
+    </div>
+    <details class="fomc-recent"><summary>最近会议 <span>折叠显示最近 ${recent.length} 次官方声明</span></summary><div class="fomc-recent-list">${recent.length
+      ? recent.map((item) => externalLink(item.statement_url, `${item.date} · ${item.day_range || '会议声明'}${item.has_projections ? ' · 含 SEP' : ''}`)).join('')
+      : '<p>暂无已发布声明。</p>'}</div></details>
+    ${fomc.available === false ? '<p class="fomc-note">FOMC 官方日历暂时不可用；政策利率图表不受影响。</p>' : `<p class="fomc-note">声明在会议结束日 14:00 ET 发布；纪要通常约三周后发布；SEP 于每年 3、6、9、12 月会议后发布。${esc(fomc.note || '')}</p>`}`,
+  });
+}
+
+function liquiditySummary(liquidity) {
+  const rows = [
+    { key: 'net_liquidity', label: '净流动性代理' },
+    { key: 'reserves', label: '银行准备金（独立核对）' },
+  ];
+  return `<div class="macro-liquidity-summary">${rows.map((row) => {
+    const sample = liquidity.sample?.[row.key] || {};
+    return `<div><h3>${esc(row.label)}</h3><dl>
+      <div><dt>最新</dt><dd>${esc(fmtNum(liquidity[row.key], 1))} B</dd></div>
+      <div><dt>4 周变化</dt><dd>${esc(signed(liquidity[`${row.key}_change_4w`], 1, ' B'))}</dd></div>
+      <div><dt>13 周变化</dt><dd>${esc(signed(liquidity[`${row.key}_change_13w`], 1, ' B'))}</dd></div>
+    </dl><p>样本 ${esc(fmtDate(sample.start))} — ${esc(fmtDate(sample.end))} · ${esc(String(sample.observations ?? 0))} 个共同周度观测</p></div>`;
+  }).join('')}</div>`;
+}
+
+function latestAnchor(...groups) {
+  const dates = groups.flatMap((points) => (Array.isArray(points) ? points : []))
+    .map((point) => point?.d)
+    .filter((date) => typeof date === 'string' && date);
+  return dates.length ? dates.sort()[dates.length - 1] : null;
+}
+
+function cutoffDate(anchor, years) {
+  if (!anchor) return null;
+  const date = new Date(`${anchor}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return null;
+  date.setUTCFullYear(date.getUTCFullYear() - years);
+  return date.toISOString().slice(0, 10);
+}
+
+function windowSelector(groups, years) {
+  const anchor = latestAnchor(...groups);
+  const cutoff = cutoffDate(anchor, years);
+  return (points) => {
+    const list = Array.isArray(points) ? points : [];
+    return cutoff ? list.filter((point) => point?.d >= cutoff) : list;
+  };
+}
+
+function sampleText(points) {
+  if (!Array.isArray(points) || !points.length) return '暂无返回观测';
+  return `${points[0].d} — ${points[points.length - 1].d} · ${points.length} 个返回观测`;
+}
+
+function methodAudit(data) {
+  const series = data.series || {};
+  const curve = data.curve || {};
+  const liquidity = data.liquidity || {};
+  const row = (indicator, ids, institution, unit, transform, window, sourceId = '', channel = FRED_CSV, sourceUrl = '') => ({
+    indicator, ids, institution, channel, unit, transform, window,
+    sourceUrl: sourceUrl || (sourceId ? `${FRED_BASE}${sourceId}` : ''),
+  });
+  const researchWindow = (points) => `${sampleText(points)}；研究区 5/10 年筛选`;
+  const liquidityWindow = (key) => {
+    const sample = liquidity.sample?.[key] || {};
+    return `${fmtDate(sample.start)} — ${fmtDate(sample.end)} · ${sample.observations ?? 0} 个周度观测；研究区 5/10 年筛选`;
+  };
+  const rows = [
+    row('全国活动', 'CFNAIMA3', '芝加哥联储', '指数', '官方三个月移动平均；前端不再平滑', researchWindow(series.growth?.cfnai_3m), 'CFNAIMA3'),
+    row('实际 GDP', 'A191RL1Q225SBEA', '美国经济分析局（BEA）', '% SAAR', '官方季度环比折年率；不换算为同比', researchWindow(series.growth?.gdp_saar), 'A191RL1Q225SBEA'),
+    row('新屋许可', 'PERMIT', '美国人口普查局 / HUD', '千套 SAAR', '水平值与三个月算术均值同图', researchWindow(series.growth?.permits), 'PERMIT'),
+    row('失业率', 'UNRATE', '美国劳工统计局（BLS）', '%', '原始季调月频发布值', researchWindow(series.labor?.unrate), 'UNRATE'),
+    row('Sahm 规则', 'SAHMREALTIME', '圣路易斯联储', '百分点', '使用官方实时指标，不由 UNRATE 近似重算', researchWindow(series.labor?.sahm), 'SAHMREALTIME'),
+    row('非农就业', 'PAYEMS', '美国劳工统计局（BLS）', '千人', '月增量=PAYEMS(t)−PAYEMS(t−1)；三个月均值取月增量', researchWindow(series.labor?.payroll_change), 'PAYEMS'),
+    row('初请失业金', 'ICSA', '美国劳工部就业与培训署（ETA）', '人', '四个周度观测的算术均值；图中换算为千人', researchWindow(series.labor?.claims_4wk), 'ICSA'),
+    row('CPI', 'CPIAUCSL', '美国劳工统计局（BLS）', '季调指数 → %', '同比=(Xt/Xt−12−1)×100；3个月年化=(Xt/Xt−3)^4−1', researchWindow(series.inflation?.cpi_yoy), 'CPIAUCSL'),
+    row('核心 CPI', 'CPILFESL', '美国劳工统计局（BLS）', '季调指数 → %', '同比=(Xt/Xt−12−1)×100；3个月年化=(Xt/Xt−3)^4−1', researchWindow(series.inflation?.core_cpi_yoy), 'CPILFESL'),
+    row('核心 PCE', 'PCEPILFE', '美国经济分析局（BEA）', '季调指数 → %', '同比=(Xt/Xt−12−1)×100；3个月年化=(Xt/Xt−3)^4−1', researchWindow(series.inflation?.core_pce_yoy), 'PCEPILFE'),
+    row('收益率曲线', 'DGS3MO / DGS2 / DGS5 / DGS10 / DGS30', '美国财政部 / 美联储 H.15', '%', '共同交易日截面；一年前取不晚于目标日期的共同交易日', `当前 ${fmtDate(curve.as_of)}；一年前 ${fmtDate(curve.one_year_ago_as_of)}；点级日期保留`, 'DGS10'),
+    row('期限利差', 'DGS10 / DGS2 / DGS3MO', '美国财政部 / 美联储 H.15', '百分点', '仅对共同交易日计算 10Y−2Y 与 10Y−3M', researchWindow(series.curve_spreads?.t10y3m), 'DGS10'),
+    row('10Y 实际收益率', 'DFII10', '美国财政部', '%', '原始日频发布值', researchWindow(series.rates?.real10), 'DFII10'),
+    row('10Y 盈亏平衡', 'T10YIE', '圣路易斯联储', '%', '10Y 名义与 10Y 实际收益率之差；直接使用发布序列', researchWindow(series.rates?.breakeven), 'T10YIE'),
+    row('5y5y 远期通胀', 'T5YIFR', '圣路易斯联储', '%', '五年后五年远期通胀预期；与 10Y 即期分解期限不同', researchWindow(series.rates?.forward5y5y), 'T5YIFR'),
+    row('政策目标区间', 'DFEDTARU / DFEDTARL', '美联储理事会', '%', '直接展示上下限；不以中值替代区间', `概览 ${sampleText(series.policy_corridor?.target_upper)}；10 年窗口按需读取原始序列`, 'DFEDTARU'),
+    row('EFFR / SOFR / IORB', 'EFFR / SOFR / IORB', '纽约联储 / 美联储理事会', '%', '官方发布值；IORB 仅列数值，不混入其他单位', `概览 ${sampleText(series.policy_corridor?.effective)}；EFFR/SOFR 10 年窗口按需读取`, 'EFFR'),
+    row('金融条件', 'NFCI', '芝加哥联储', '指数', '原始周频指数；零轴为长期均值，4周变化取四个周度观测', researchWindow(series.credit?.nfci), 'NFCI'),
+    row('净流动性代理', 'WALCL / WDTGAL / RRPONTSYD', '美联储 H.4.1 / 美国财政部 / 纽约联储', '十亿美元', liquidity.formula || 'WALCL/1000 − WDTGAL/1000 − RRPONTSYD；仅共同周三精确匹配', liquidityWindow('net_liquidity'), 'WALCL'),
+    row('银行准备金', 'WRBWFRBL', '美联储 H.4.1', '十亿美元', 'WRBWFRBL/1000；独立核对，不是净流动性公式组成项', liquidityWindow('reserves'), 'WRBWFRBL'),
+    row('FOMC 日历与文件', 'statement / minutes / SEP', 'Federal Reserve Board', '日期与官方文件', '保留下次会议、声明、纪要与 SEP 原始链接；不推算点阵图', '下一次会议及最近六次声明', '', 'Federal Reserve Board 官方网页', 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm'),
+  ];
+  return `<details class="macro-method"><summary>方法、口径与来源审计 <span>指标 · 转换 · 样本窗口 · 原始链接</span></summary><div>
+    <div class="macro-audit-scroll"><table class="macro-audit-table"><thead><tr><th>指标</th><th>序列 ID</th><th>原始机构</th><th>获取渠道</th><th>单位</th><th>转换公式 / 口径</th><th>样本窗口</th><th>源链接</th></tr></thead><tbody>${rows.map((item) => `<tr>
+      <td>${esc(item.indicator)}</td><td class="macro-id">${esc(item.ids)}</td><td>${esc(item.institution)}</td><td>${esc(item.channel)}</td><td>${esc(item.unit)}</td><td>${esc(item.transform)}</td><td>${esc(item.window)}</td><td>${externalLink(item.sourceUrl, '源页面')}</td>
+    </tr>`).join('')}</tbody></table></div>
+    <p class="macro-method-note">${esc(data.data_note || '各序列发布频率、参考期与修订机制不同。')} 研究区不启用默认缩放或断轴；概览长序列由后端等距抽样并保留首尾。所有参考线均为历史或会计口径参照，不是确定预测。</p>
+  </div></details>`;
 }
 
 export async function mount(root, params, ctx) {
   const { signal, isActive } = ctx;
-  const initialSeries = String(params.series || '').toUpperCase();
-  const state = { seriesId: SERIES_MAP[initialSeries] ? initialSeries : 'DGS10', years: 10, seriesToken: 0, disposed: false };
+  const state = {
+    ranges: { growth: 5, inflation: 5, policy: 5, credit: 5 },
+    inflationMode: 'yoy',
+    openCard: '',
+    pceRelease: null,
+    policyToken: 0,
+    policyHistory: null,
+    policyLoading: false,
+    policyError: '',
+    disposed: false,
+  };
 
   root.innerHTML = `<section class="view">${viewHead({
-    eyebrow: meta.eyebrow, title: '宏观雷达', sub: '利率、通胀、就业、信用与流动性环境的统一观察框架。',
-    actions: '<span class="as-of"><span class="dot"></span>正在同步 FRED…</span>',
-  })}<div class="panel">${ui.loadingInline('正在加载 FRED 宏观序列…')}</div></section>`;
+    eyebrow: meta.eyebrow,
+    title: '美国宏观研究',
+    sub: '读取增长、就业、通胀、政策与流动性原始观测及明确派生口径。',
+    actions: '<span class="as-of"><span class="dot"></span>正在同步宏观观测…</span>',
+  })}<div class="panel">${ui.loadingInline('正在加载宏观研究数据…')}</div></section>`;
 
   let data;
-  let initialExplorer = null;
   try {
-    const [overview, explorer] = await Promise.all([
-      api.get('/api/macro/overview', { signal, timeout: 150000 }),
-      api.get(`/api/macro/series/${encodeURIComponent(state.seriesId)}?years=${state.years}`, { signal, timeout: 60000 }).catch(() => null),
-    ]);
-    data = overview;
-    initialExplorer = explorer;
+    data = await api.get('/api/macro/overview', { signal, timeout: 45000 });
   } catch (error) {
     if (error?.name === 'AbortError') return undefined;
-    root.innerHTML = `<section class="view">${viewHead({ eyebrow: meta.eyebrow, title: '宏观雷达', sub: '未能加载 FRED 宏观数据。' })}<div class="panel">${ui.errorPanel(error.message || '宏观数据加载失败')}</div></section>`;
+    root.innerHTML = `<section class="view">${viewHead({ eyebrow: meta.eyebrow, title: '美国宏观研究', sub: '未能加载宏观观测。' })}<div class="panel">${ui.errorPanel(error.message || '宏观数据加载失败')}</div></section>`;
     ui.bindRetry(root, () => ctx.reload());
     return undefined;
   }
   if (!isActive()) return undefined;
 
   const series = data.series || {};
-  const cards = data.cards || [];
   const curve = data.curve || {};
-  const rates = data.real_rates || {};
-  const inflation = data.inflation || {};
-  const labor = data.labor || {};
-  const growth = data.growth || {};
+  const policy = data.policy || {};
   const credit = data.credit || {};
+  const liquidity = data.liquidity || {};
   const cycle = data.cycle || {};
-  const cycleTrail = cycle.trail || [];
-  const cycleCurrent = cycle.current || (cycle.x !== null && cycle.x !== undefined
-    ? { x: cycle.x, y: cycle.y, date: cycle.latest_date || cycle.as_of }
-    : null);
-  const curveCurrent = curve.current || data.yield_curve || [];
-  const curveYearAgo = curve.one_year_ago || curve['1y'] || curve.year_ago || data.yield_curve_1y || [];
-  const yieldRegime = curve.regime || data.curve_regime || {};
-  const phaseTone = cycle.phase === 'stagflation' ? 'warning' : cycle.phase === 'slowdown' ? 'neutral' : cycle.phase === 'recovery' ? 'ok' : 'watch';
-  const claims = (series.labor?.claims_4wk || []).map((point) => ({ d: point.d, v: Number(point.v) / 1000 }));
-  const payroll = series.labor?.payroll_change || [];
-  const chips = [
-    inflation.core_pce_yoy !== null && inflation.core_pce_yoy !== undefined ? metricPill('核心 PCE', fmtNum(inflation.core_pce_yoy, 2), '%') : '',
-    inflation.cpi_3m_annualized !== null && inflation.cpi_3m_annualized !== undefined ? metricPill('CPI 3m 年化', fmtNum(inflation.cpi_3m_annualized, 2), '%') : '',
-    rates.real_policy !== null && rates.real_policy !== undefined ? metricPill('实际政策利率', fmtNum(rates.real_policy, 2), '%', tone(rates.real_policy)) : '',
-  ].filter(Boolean).join('');
+  const sourceCards = new Map((Array.isArray(data.cards) ? data.cards : []).map((card) => [card.id, card]));
+  const cacheState = data._cache?.refreshing ? '缓存后台刷新中' : data._cache?.stale ? '缓存待更新' : '';
+  const policyRange = isValue(policy.target_lower) && isValue(policy.target_upper)
+    ? `${fmtNum(policy.target_lower, 2)}%–${fmtNum(policy.target_upper, 2)}%`
+    : '—';
+  const policyStats = inlineStats([
+    { label: '目标区间', value: policyRange, asOf: policy.series_as_of?.target },
+    { label: 'EFFR', value: `${fmtNum(policy.effective, 2)}%`, asOf: policy.series_as_of?.effective },
+    { label: 'SOFR', value: `${fmtNum(policy.sofr, 2)}%`, asOf: policy.series_as_of?.sofr },
+    { label: 'IORB', value: `${fmtNum(policy.iorb, 2)}%`, asOf: policy.series_as_of?.iorb },
+  ]);
+  const inflationModeSwitch = `<div class="macro-mode" role="group" aria-label="通胀口径"><button type="button" data-inflation-mode="yoy" class="active" aria-pressed="true">同比</button><button type="button" data-inflation-mode="annualized" aria-pressed="false">3 个月年化</button></div>`;
 
-  const weather = [
-    weatherCard({ label: '周期象限', value: esc(cycle.label || '数据不足'), sub: '增长动能 × 核心通胀', detail: cycle.detail || '按 CFNAI 三个月均值与核心 CPI 同比定位，环境分类而非预测。', level: phaseTone }),
-    weatherCard({ label: '期限结构', value: esc(yieldRegime.label || '—'), sub: curve.spreads?.[0]?.name ? `${curve.spreads[0].name} ${fmtNum(curve.spreads[0].current, 2)}%` : '10Y-2Y 曲线形态', detail: yieldRegime.detail || '按 10Y 与 2Y 过去 21 个交易日变化判断。', level: Number(curve.spreads?.[0]?.current) < 0 ? 'danger' : 'neutral' }),
-    weatherCard({ label: '信用利差', value: credit.hy_oas !== null && credit.hy_oas !== undefined ? `${fmtNum(credit.hy_oas, 2)}<small>%</small>` : '—', sub: credit.hy_change_3m !== null && credit.hy_change_3m !== undefined ? `3 个月 ${credit.hy_change_3m > 0 ? '+' : ''}${fmtNum(credit.hy_change_3m, 2)}pct` : '高收益债 OAS', detail: credit.hy_oas >= 5 ? '利差处于压力区间，关注再融资与违约周期。' : '利差反映高收益债相对国债的风险补偿。', level: credit.hy_oas >= 6 ? 'danger' : credit.hy_oas >= 4.5 ? 'warning' : 'ok' }),
-    weatherCard({ label: '金融条件', value: credit.nfci !== null && credit.nfci !== undefined ? fmtNum(credit.nfci, 2) : '—', sub: 'NFCI · 负值偏宽松', detail: credit.nfci > 0.5 ? '金融条件偏紧，信用扩张与风险资产承压。' : '金融条件整体处于宽松或中性区间。', level: credit.nfci > 0.5 ? 'warning' : 'ok' }),
-  ].join('');
+  root.innerHTML = `<section class="view macro-view">
+    ${viewHead({
+      eyebrow: meta.eyebrow,
+      title: '美国宏观研究',
+      sub: '以事实观测、原始发布值和透明转换公式组织宏观研究，不输出周期或政策立场判断。',
+      actions: `${asOfBadge(data.as_of, '观测期截至')}${cacheState ? `<span class="macro-cache-state">${esc(cacheState)}</span>` : ''}`,
+    })}
+    <div class="macro-cards">${CARD_CONFIG.map((config) => macroCard(config, sourceCards.get(config.id), data)).join('')}</div>
+    <div class="macro-card-drawer" id="macro-card-drawer" data-card-drawer hidden></div>
 
-  const panels = {
-    'yield-curve': { title: '收益率曲线', sub: '当前 vs 一年前 · 3M–30Y', render: (el) => charts.yieldCurve(el, curveCurrent, curveYearAgo), empty: !hasPoints(curveCurrent) },
-    yields: { title: '美债收益率历史', sub: '3M / 2Y / 10Y / 30Y · 近 5 年', render: (el) => charts.macroMultiLine(el, [
-      { name: '3M', points: series.yields?.DGS3MO }, { name: '2Y', points: series.yields?.DGS2 },
-      { name: '10Y', points: series.yields?.DGS10 }, { name: '30Y', points: series.yields?.DGS30 },
-    ], { unit: '%' }), empty: !hasPoints(series.yields?.DGS10) },
-    'real-rates': { title: '实际利率与通胀补偿', sub: '10Y 实际收益率 / 盈亏平衡 / 5y5y', render: (el) => charts.macroMultiLine(el, [
-      { name: '10Y 实际收益率', points: series.rates?.real10 }, { name: '10Y 盈亏平衡', points: series.rates?.breakeven },
-      { name: '5y5y 远期通胀', points: series.rates?.forward5y5y, dashed: true },
-    ], { unit: '%' }), empty: !hasPoints(series.rates?.real10) },
-    inflation: { title: '通胀趋势', sub: 'CPI / 核心 CPI / 核心 PCE 同比', render: (el) => charts.macroMultiLine(el, [
-      { name: 'CPI 同比', points: series.inflation?.cpi }, { name: '核心 CPI 同比', points: series.inflation?.core },
-      { name: '核心 PCE 同比', points: series.inflation?.core_pce },
-    ], { unit: '%' }), empty: !hasPoints(series.inflation?.cpi) },
-    labor: { title: '失业与 Sahm 规则', sub: `失业率 ${fmtNum(labor.unrate, 1)}% · Sahm ${fmtNum(labor.sahm, 2)}pct`, render: (el) => charts.macroMultiLine(el, [
-      { name: '失业率', points: series.labor?.unrate }, { name: 'Sahm 规则', points: series.labor?.sahm },
-    ], { unit: '%' }), empty: !hasPoints(series.labor?.unrate) },
-    'labor-flows': { title: '就业流量', sub: '初请 4 周均值 vs 非农月度增量 · 千人', render: (el) => charts.macroMultiLine(el, [
-      { name: '初请 4 周均值', points: claims }, { name: '非农月度增量', points: payroll },
-    ], { unit: 'k' }), empty: !hasPoints(claims) && !hasPoints(payroll) },
-    growth: { title: '增长与住房', sub: '实际 GDP 同比 · 新屋许可同比', render: (el) => charts.macroMultiLine(el, [
-      { name: '实际 GDP 同比', points: series.growth?.gdp_yoy }, { name: '新屋许可同比', points: series.growth?.permits },
-    ], { unit: '%' }), empty: !hasPoints(series.growth?.gdp_yoy) && !hasPoints(series.growth?.permits) },
-    credit: { title: '信用利差结构', sub: `高收益 OAS ${fmtNum(credit.hy_oas, 2)}% · Baa-10Y ${fmtNum(credit.baa10y, 2)}%`, render: (el) => charts.macroMultiLine(el, [
-      { name: '高收益债 OAS（约3年）', points: series.credit?.hy_oas },
-      { name: 'Baa-10Y（长历史）', points: series.credit?.baa10y, dashed: true },
-    ], { unit: '%' }), empty: !hasPoints(series.credit?.hy_oas) && !hasPoints(series.credit?.baa10y) },
-    nfci: { title: '金融条件指数', sub: `NFCI ${fmtNum(credit.nfci, 2)} · 0 为长期均值`, render: (el) => charts.macroLine(el, series.credit?.nfci, { name: 'NFCI', unit: '', threshold: 0, hex: COLORS.NFCI }), empty: !hasPoints(series.credit?.nfci) },
-    liquidity: { title: '货币与准备金环境', sub: 'M2 同比 · 美联储总资产同比', render: (el) => charts.macroMultiLine(el, [
-      { name: 'M2 同比', points: series.liquidity?.m2_yoy }, { name: '联储总资产同比', points: series.liquidity?.walcl_yoy },
-    ], { unit: '%' }), empty: !hasPoints(series.liquidity?.m2_yoy) && !hasPoints(series.liquidity?.walcl_yoy) },
-    vix: { title: '市场波动', sub: 'VIX · 近 3 年 · 阈值 30', render: (el) => charts.macroLine(el, series.vix, { name: 'VIX', unit: '', threshold: 30, hex: COLORS.VIXCLS }), empty: !hasPoints(series.vix) },
-    dollar: { title: '美元环境', sub: '广义美元指数 · 近 5 年', render: (el) => charts.macroLine(el, series.dollar, { name: '美元指数', unit: '', hex: COLORS.DTWEXBGS }), empty: !hasPoints(series.dollar) },
-  };
-
-  const chartBody = (key, emptyText = 'FRED 暂未返回该序列。') => panels[key].empty ? ui.emptyState('暂无数据', emptyText) : `<div class="chart" data-macro="${key}" style="height:222px"></div>`;
-
-  root.innerHTML = `<section class="view">
-    ${viewHead({ eyebrow: meta.eyebrow, title: '宏观雷达', sub: '从经济周期、利率、通胀、就业、信用与流动性，观察美国宏观环境的变化。', actions: asOfBadge(data.as_of, '数据截至') })}
-    <div class="macro-weather">${weather}</div>
-    <div class="macro-cards">${cards.map(macroCard).join('')}</div>
-    ${fomcSection(data)}
-    ${sectionHead('周期与风险', '环境象限、期限结构与独立衰退观察规则')}
+    ${sectionHead('01 增长与就业', '本区独立时间窗口；10 年视图保留疫情期完整返回历史', 'growth', state.ranges.growth)}
+    <div class="macro-grid">
+      ${panel({ title: 'CFNAIMA3', sub: '三个月移动平均 · 0 与 −0.70 为历史观察参考', body: chartDiv('cfnai') })}
+      ${panel({ title: '实际 GDP', sub: 'A191RL1Q225SBEA · 季度环比折年率', body: chartDiv('gdp') })}
+      ${panel({ title: '新屋许可', sub: 'PERMIT 水平与三个月均值 · 千套 SAAR', body: chartDiv('permits') })}
+      ${panel({ title: '失业率与 Sahm 规则', sub: '上下小倍数图 · % 与百分点不共轴', body: chartDiv('labor-levels', 'macro-chart--multiples') })}
+      ${panel({ title: '非农就业流量', sub: '月度增量柱与三个月均值线 · 千人', body: chartDiv('payroll') })}
+      ${panel({ title: '初请失业金', sub: 'ICSA 四周均值 · 独立周频视图 · 千人', body: chartDiv('claims') })}
+    </div>
     <div class="macro-focus-grid">
-      <section class="panel macro-cycle-panel">
+      <section class="panel macro-panel macro-cycle-panel">
         <div class="panel-head"><div class="panel-title">经济周期象限 <span class="sub">CFNAI 3M × 核心 CPI 同比 · 近 36 个月</span></div></div>
-        <div class="panel-body">${cycleTrail.length || cycleCurrent
-          ? `<div class="macro-cycle-grid"><div class="chart" data-macro="cycle" style="height:300px"></div><aside class="macro-cycle-side"><span class="macro-kicker">当前环境</span><strong>${esc(cycle.label || '—')}</strong><p>${esc(cycle.detail || '数据不足以定位周期。')}</p><dl><div><dt>增长动能</dt><dd>${fmtNum(cycleCurrent?.x, 2)}</dd></div><div><dt>核心通胀</dt><dd>${fmtNum(cycleCurrent?.y, 2)}%</dd></div><div><dt>观测期</dt><dd>${esc(cycleCurrent?.date || cycle.as_of || '—')}</dd></div></dl></aside></div>`
-          : ui.emptyState('周期数据不足', 'CFNAI 或核心 CPI 历史尚未达到最少窗口。')}</div>
+        <div class="panel-body">
+          ${(cycle.trail || []).length
+            ? `<div class="macro-cycle-grid"><div class="chart macro-chart macro-chart--cycle" data-chart="cycle"></div><aside class="macro-cycle-side"><span class="macro-kicker">当前环境</span><strong>${esc(cycle.label || '—')}</strong><p>${esc(cycle.detail || '')}</p><dl><div><dt>增长动能</dt><dd>${isValue(cycle.current?.x) ? signed(cycle.current.x, 2) : '—'}</dd></div><div><dt>核心通胀</dt><dd>${isValue(cycle.current?.y) ? `${fmtNum(cycle.current.y, 2)}%` : '—'}</dd></div><div><dt>观测期</dt><dd>${esc(cycle.current?.date || '—')}</dd></div></dl></aside></div>`
+            : ui.emptyState('暂无周期轨迹', 'CFNAI 3M 与核心 CPI 同比缺少共同月份。')}
+        </div>
       </section>
-      <section class="panel"><div class="panel-head"><div class="panel-title">衰退观察 <span class="sub">独立规则，不是综合评分或概率</span></div></div><div class="panel-body">${recessionWatch(data.recession_watch)}</div></section>
+      ${panel({ title: '衰退观察：三项独立证据', sub: '各自保留观测期；不合成概率，不累计倒挂天数', className: 'macro-watch-panel', body: recessionWatch(data.recession_watch) })}
     </div>
-    ${sectionHead('利率与通胀', '期限结构、实际利率与通胀补偿')}
+
+    ${sectionHead('02 通胀与利率', '历史序列共享本区窗口；收益率曲线固定为当前与一年前截面', 'inflation', state.ranges.inflation)}
     <div class="macro-grid">
-      ${panel({ title: panels['yield-curve'].title, sub: panels['yield-curve'].sub, body: chartBody('yield-curve') })}
-      ${panel({ title: panels.inflation.title, sub: panels.inflation.sub, body: panels.inflation.empty ? ui.emptyState('暂无数据', 'FRED 暂未返回通胀数据。') : `${chips ? `<div class="macro-metric-pills">${chips}</div>` : ''}<div class="chart" data-macro="inflation" style="height:202px"></div>` })}
-      ${panel({ title: panels['real-rates'].title, sub: panels['real-rates'].sub, body: chartBody('real-rates') })}
-      ${panel({ title: panels.yields.title, sub: panels.yields.sub, body: chartBody('yields') })}
+      ${panel({ title: '收益率曲线', sub: `当前 ${fmtDate(curve.as_of)} · 一年前 ${fmtDate(curve.one_year_ago_as_of)} · 缺失期限不补线`, body: chartDiv('curve') })}
+      ${panel({ title: '通胀趋势', sub: 'CPI / 核心 CPI / 核心 PCE · 同一面板独立切换口径', actions: inflationModeSwitch, body: chartDiv('inflation') })}
+      ${panel({ title: '期限利差', sub: '10Y−3M 与 10Y−2Y · 共同交易日差值', body: chartDiv('spreads') })}
+      ${panel({ title: '10Y 利率分解', sub: '名义 / 实际 / 盈亏平衡；5y5y 虚线为不同期限的远期预期', body: chartDiv('real-rates') })}
     </div>
-    ${sectionHead('就业与增长', '劳动力市场流量、增长与住房领先指标')}
+
+    ${sectionHead('03 美联储与流动性', '政策走廊与流动性共享本区窗口；FOMC 日历不联动', 'policy', state.ranges.policy)}
     <div class="macro-grid">
-      ${panel({ title: panels.labor.title, sub: panels.labor.sub, body: chartBody('labor') })}
-      ${panel({ title: panels['labor-flows'].title, sub: panels['labor-flows'].sub, body: chartBody('labor-flows') })}
-      ${panel({ title: panels.growth.title, sub: panels.growth.sub, body: chartBody('growth') })}
+      ${panel({ title: '政策走廊', sub: '目标上下限 / EFFR / SOFR · IORB 单列数值', body: `${policyStats}${chartDiv('corridor')}` })}
+      ${panel({ title: '净流动性与银行准备金', sub: '上下小倍数图 · 十亿美元（B） · 各自独立纵轴', body: `${liquiditySummary(liquidity)}${chartDiv('liquidity', 'macro-chart--multiples')}<p class="macro-panel-note">净流动性是自定义周频代理、非官方指标，也不是银行准备金本身；准备金仅作独立核对。仅使用共同周三的精确 RRP 观测，不前向填充。</p>` })}
     </div>
-    ${sectionHead('信用、流动性与市场', '风险补偿、金融条件与货币环境')}
-    <div class="macro-grid">
-      ${panel({ title: panels.credit.title, sub: panels.credit.sub, body: chartBody('credit') })}
-      ${panel({ title: panels.nfci.title, sub: panels.nfci.sub, body: chartBody('nfci') })}
-      ${panel({ title: panels.liquidity.title, sub: panels.liquidity.sub, body: chartBody('liquidity') })}
-      ${panel({ title: panels.vix.title, sub: panels.vix.sub, body: chartBody('vix') })}
-      ${panel({ title: panels.dollar.title, sub: panels.dollar.sub, body: chartBody('dollar') })}
-    </div>
-    <details class="macro-method">
-      <summary>方法与局限 <span>宏观指标不是预测器</span></summary>
-      <div>
-        <p>期限利差采用 10Y-2Y 与 10Y-3M 的即期差值；倒挂是历史上较早的经济预警信号，但领先期不稳定，也可能出现假信号。Sahm 规则以三个月失业率均值相对前 12 个月低点上升 0.50 个百分点为观察阈值；此处按 FRED 失业率序列近似计算。</p>
-        <p>CFNAI 为芝加哥联储全国活动指数，三个月均值低于 -0.7 通常表示衰退风险上升；新屋许可、初请失业金与信用利差属于不同频率和发布时滞的指标。NFCI 负值表示金融条件相对宽松，高收益债 OAS 是风险补偿而非违约概率。FRED 对高收益 OAS 仅保留约 3 年窗口，长历史信用环境参考 Baa-10Y 利差；两者评级范围不同，不可直接拼接。周期象限按增长与通胀水平分类，仅用于组织信息。</p>
-        <p>数据来自 FRED。部分序列有发布延迟或修订，最新值可能随后调整；这些规则不构成投资建议。<a href="https://www.newyorkfed.org/medialibrary/media/research/current_issues/ci2-7.pdf" target="_blank" rel="noopener noreferrer">Estrella &amp; Mishkin 期限利差研究</a> · <a href="https://fred.stlouisfed.org/series/SAHMREALTIME" target="_blank" rel="noopener noreferrer">Sahm 规则</a> · <a href="https://www.chicagofed.org/research/data/cfnai/current-data" target="_blank" rel="noopener noreferrer">CFNAI 说明</a></p>
+    ${fomcSection(data)}
+
+    <div class="signal-section macro-section-head">
+      <div><h2>04 利率周期传导</h2><span>美联储目标利率中点 × A 股主要指数 · 阶段由利率变动方向自动划分</span></div>
+      <div class="macro-range" data-china-range role="group" aria-label="利率周期传导时间范围">
+        <button type="button" data-years="all" class="active" aria-pressed="true">全部</button>
+        <button type="button" data-years="10y" aria-pressed="false">近 10 年</button>
+        <button type="button" data-years="5y" aria-pressed="false">近 5 年</button>
       </div>
-    </details>
-    <section class="panel macro-explorer">
-      <div class="panel-head"><div class="panel-title">宏观序列浏览器 <span class="sub">点击上方指标卡片可快速定位</span></div><div class="panel-actions explorer-controls">
-        <select class="input" data-series-select aria-label="选择宏观序列">${seriesOptions(state.seriesId)}</select>
-        <select class="input" data-years-select aria-label="选择时间跨度">${YEARS.map((year) => `<option value="${year}" ${year === state.years ? 'selected' : ''}>${year} 年</option>`).join('')}</select>
-      </div></div>
-      <div class="chart-meta" data-explorer-meta>正在读取 ${esc(SERIES_MAP[state.seriesId].label)}…</div>
-      <div class="chart-body"><div class="chart" data-explorer style="height:340px"></div></div>
+    </div>
+    <section class="panel macro-panel macro-transmission">
+      <div class="panel-head"><div class="panel-title">美联储利率周期 × A 股 <span class="sub">上证指数 / 创业板指 / 科创50 · 左轴对数点位，右轴政策利率中点</span></div><div class="panel-actions" data-transmission-asof></div></div>
+      <div class="panel-body" data-transmission-body>
+        <div class="signal-loading">正在加载 A 股指数与政策利率…</div>
+      </div>
     </section>
+
+    ${sectionHead('05 金融条件与研究工具', 'NFCI 使用本区独立窗口与原始发布值', 'credit', state.ranges.credit)}
+    <div class="macro-grid">
+      ${panel({ title: 'NFCI 金融条件指数', sub: `零轴为长期均值 · 4 周变化 ${signed(credit.nfci_change_4w, 2)} · 无伪官方阈值`, body: chartDiv('nfci') })}
+      ${panel({ title: '市场信用研究', sub: '市场信用利差与风险补偿移至信号研究区', className: 'macro-research-panel', body: '<p>宏观区仅保留 NFCI 的金融条件事实序列。市场信用、信用利差与价格信号请在信号页交叉核对，不将不同评级或不同市场口径拼接。</p><a class="btn small ghost" href="#/signals">查看市场信用与信号</a>' })}
+    </div>
+    ${methodAudit(data)}
   </section>`;
 
-  Object.entries(panels).forEach(([key, item]) => {
-    if (item.empty) return;
-    const el = $(`[data-macro="${key}"]`, root);
-    if (el) item.render(el);
-  });
-  if (cycleTrail.length || cycleCurrent) {
-    charts.macroQuadrant($('[data-macro="cycle"]', root), { trail: cycleTrail, current: cycleCurrent, thresholds: cycle.thresholds || { growth: 0, inflation: 2 } });
-  }
-  const corridorEl = $('[data-fomc-corridor]', root);
-  if (corridorEl) {
-    const corridor = data.series?.policy_corridor || {};
-    const groups = [
-      { name: '目标上限', points: corridor.target_upper, step: true },
-      { name: '目标下限', points: corridor.target_lower, step: true, dashed: true },
-      { name: 'EFFR', points: corridor.effective },
-      { name: 'SOFR', points: corridor.sofr, dashed: true },
-    ].filter((group) => hasPoints(group.points));
-    if (groups.length) charts.macroMultiLine(corridorEl, groups, { unit: '%' });
-    else corridorEl.innerHTML = ui.emptyState('暂无政策走廊序列', 'FRED 暂未返回目标区间或短端利率数据。');
-  }
-
-  const explorerEl = $('[data-explorer]', root);
-  const explorerMeta = $('[data-explorer-meta]', root);
-  const seriesSelect = $('[data-series-select]', root);
-  const yearsSelect = $('[data-years-select]', root);
-
-  function paintExplorer(payload) {
-    if (!payload) {
-      explorerEl.innerHTML = ui.emptyState('序列不可用', 'FRED 暂时无法返回该序列，请稍后重试。');
-      explorerMeta.innerHTML = '<span class="neg">宏观序列加载失败</span>';
+  function paintChart(key, available, emptyTitle, emptyMessage, renderer) {
+    const el = $(`[data-chart="${key}"]`, root);
+    if (!el) return;
+    charts.clear(el);
+    if (!available) {
+      el.innerHTML = ui.emptyState(emptyTitle, emptyMessage);
       return;
     }
-    const points = payload.points || [];
-    if (!points.length) {
-      explorerEl.innerHTML = ui.emptyState('暂无观测', '该序列在所选时间范围内没有可用数据。');
-      explorerMeta.textContent = `${payload.label} · ${payload.freq} · 暂无观测`;
-      return;
-    }
-    const latest = points[points.length - 1];
-    explorerMeta.innerHTML = `${esc(payload.label)} · 最新 <b>${fmtNum(latest.v, 2)}${esc(payload.unit || '')}</b> · ${points.length} 个观测 · 截至 ${esc(latest.d)}${payload.yoy ? ' · 同比口径' : ''}`;
-    explorerEl.innerHTML = '';
-    charts.macroLine(explorerEl, points, { name: payload.label, unit: payload.unit || '', threshold: THRESHOLDS[payload.id] ?? null, hex: COLORS[payload.id] || null });
+    el.innerHTML = '';
+    renderer(el);
   }
 
-  async function loadSeries(id, { scroll = false } = {}) {
-    const info = SERIES_MAP[id];
-    if (!info) return;
-    state.seriesId = id;
-    if (seriesSelect.value !== id) seriesSelect.value = id;
-    const token = ++state.seriesToken;
-    explorerMeta.innerHTML = `<span class="spinner" style="width:12px;height:12px;border-width:1.5px"></span><span>正在读取 ${esc(info.label)}…</span>`;
+  function renderGrowth() {
+    const growth = series.growth || {};
+    const labor = series.labor || {};
+    const select = windowSelector([
+      growth.cfnai_3m, growth.gdp_saar, growth.permits, growth.permits_3m_avg,
+      labor.unrate, labor.sahm, labor.payroll_change, labor.payroll_3m_avg, labor.claims_4wk,
+    ], state.ranges.growth);
+    const cfnai = select(growth.cfnai_3m);
+    paintChart('cfnai', hasPoints(cfnai), '暂无 CFNAIMA3 数据', '芝加哥联储三个月移动平均在当前窗口没有有效观测。', (el) => charts.macroLine(el, cfnai, {
+      name: 'CFNAIMA3', unit: '', references: [{ value: 0, label: '0 · 趋势中性' }, { value: -0.7, label: '−0.70 · 历史观察' }],
+    }));
+    const gdp = select(growth.gdp_saar);
+    paintChart('gdp', hasPoints(gdp), '暂无季度 GDP 数据', 'A191RL1Q225SBEA 在当前窗口没有有效季度观测。', (el) => charts.macroBar(el, gdp, {
+      name: '实际 GDP 环比折年率', unit: '%', digits: 2,
+    }));
+    const permits = select(growth.permits);
+    const permitsAverage = select(growth.permits_3m_avg);
+    paintChart('permits', hasPoints(permits) || hasPoints(permitsAverage), '暂无新屋许可数据', 'PERMIT 水平与三个月均值在当前窗口均不可用。', (el) => charts.macroBarLine(el,
+      { name: 'PERMIT 水平', points: permits },
+      [{ name: '三个月均值', points: permitsAverage }],
+      { unit: ' 千套', digits: 0, valueFormatter: (value) => fmtNum(value, 0) },
+    ));
+    const unrate = select(labor.unrate);
+    const sahm = select(labor.sahm);
+    paintChart('labor-levels', hasPoints(unrate) || hasPoints(sahm), '暂无失业率与 Sahm 数据', 'UNRATE 与 SAHMREALTIME 在当前窗口均不可用。', (el) => charts.macroSmallMultiples(el, [
+      { name: 'UNRATE · 失业率（%）', points: unrate, unit: '%', digits: 1 },
+      { name: 'SAHMREALTIME · 官方 Sahm（百分点）', points: sahm, unit: 'pp', digits: 2, references: [{ value: 0.5, label: '0.50pp · 官方规则参考' }] },
+    ]));
+    const payroll = select(labor.payroll_change);
+    const payrollAverage = select(labor.payroll_3m_avg);
+    paintChart('payroll', hasPoints(payroll) || hasPoints(payrollAverage), '暂无非农就业流量', '非农月增量与三个月均值在当前窗口均不可用。', (el) => charts.macroBarLine(el,
+      { name: '非农月增量', points: payroll },
+      [{ name: '三个月均值', points: payrollAverage }],
+      { unit: ' 千人', digits: 0, valueFormatter: (value) => fmtNum(value, 0) },
+    ));
+    const claims = select(labor.claims_4wk).map((point) => ({ d: point.d, v: isValue(point.v) ? Number(point.v) / 1000 : null }));
+    paintChart('claims', hasPoints(claims), '暂无初请周频数据', 'ICSA 四周均值在当前窗口没有有效周度观测。', (el) => charts.macroLine(el, claims, {
+      name: '初请四周均值', unit: ' 千人', digits: 0, area: false, valueFormatter: (value) => fmtNum(value, 0),
+    }));
+  }
+
+  let chinaPayload = null;
+  let chinaRange = 'all';
+  let chinaToken = 0;
+
+  function transmissionStats(payload) {
+    const stats = payload?.stats || {};
+    const indexes = payload?.indexes || [];
+    const rows = [
+      ['加息月平均', stats.hike_monthly],
+      ['降息月平均', stats.cut_monthly],
+      ['变动决议后 20 日', stats.post_decision_20d],
+    ];
+    return `<div class="transmission-stats">${rows
+      .map(
+        ([label, values]) => `<div class="transmission-stat">
+          <span>${esc(label)}</span>
+          ${indexes
+            .map(
+              (item) => `<div><em>${esc(item.label)}</em><b>${isValue(values?.[item.id]) ? `${signed(values[item.id], 1)}%` : '—'}</b></div>`,
+            )
+            .join('')}
+        </div>`,
+      )
+      .join('')}</div>
+      <p class="transmission-sample">决议后 20 日为 ${fmtNum(stats.post_decision_samples?.sh, 0)} 次政策利率变动后的算术平均；均值受极端行情影响，仅作事实统计。</p>`;
+  }
+
+  function transmissionBody(payload) {
+    return `${transmissionStats(payload)}
+      <div class="chart macro-chart--transmission" data-transmission-chart></div>
+      <div class="chart-subhead">同一轮利率周期内的区间累计涨跌幅 <span>按各指数自身交易日计算</span></div>
+      <div class="chart macro-chart--transmission-bars" data-transmission-bars></div>
+      <p class="macro-panel-note">${esc(payload.note || '')}</p>`;
+  }
+
+  function paintChina() {
+    if (!chinaPayload) return;
+    charts.chinaTransmission($('[data-transmission-chart]', root), chinaPayload, { range: chinaRange });
+    charts.chinaCycleBars($('[data-transmission-bars]', root), chinaPayload);
+  }
+
+  async function loadChina() {
+    const body = $('[data-transmission-body]', root);
+    if (!body) return;
+    const token = ++chinaToken;
     try {
-      const payload = await api.get(`/api/macro/series/${encodeURIComponent(id)}?years=${state.years}`, { signal, timeout: 60000 });
-      if (token !== state.seriesToken || !isActive() || state.disposed) return;
-      paintExplorer(payload);
+      const payload = await api.get('/api/macro/china-transmission', { signal, timeout: 90000 });
+      if (token !== chinaToken || !isActive()) return;
+      if (!payload?.available) {
+        body.innerHTML = ui.emptyState('暂无传导数据', payload?.note || 'A 股指数与政策利率暂不可用。');
+        return;
+      }
+      chinaPayload = payload;
+      const asOf = $('[data-transmission-asof]', root);
+      if (asOf) asOf.innerHTML = asOfBadge(payload.as_of, '数据截至');
+      body.innerHTML = transmissionBody(payload);
+      paintChina();
     } catch (error) {
-      if (error?.name === 'AbortError' || state.disposed || token !== state.seriesToken) return;
-      paintExplorer(null);
-      explorerMeta.innerHTML = `<span class="neg">${esc(error.message || '序列加载失败')}</span>`;
+      if (token !== chinaToken || !isActive() || error?.name === 'AbortError') return;
+      body.innerHTML = `${ui.emptyState('传导数据加载失败', 'A 股指数或政策利率暂不可用，可稍后重试。')}<div class="macro-retry"><button type="button" class="btn small ghost" data-transmission-retry>重试</button></div>`;
     }
-    if (scroll) {
-      const explorer = $('.macro-explorer', root);
-      if (explorer) window.scrollTo({ top: explorer.getBoundingClientRect().top + window.scrollY - 84, behavior: 'smooth' });
-    }
-    try { history.replaceState(null, '', id ? `#/macro?series=${encodeURIComponent(id)}` : '#/macro'); } catch { /* ignore */ }
   }
 
-  paintExplorer(initialExplorer);
-  seriesSelect.addEventListener('change', () => loadSeries(seriesSelect.value));
-  yearsSelect.addEventListener('change', () => { state.years = Number(yearsSelect.value) || 10; loadSeries(state.seriesId); });
-  root.addEventListener('click', (event) => {
-    const card = event.target.closest('[data-series]');
-    if (card) loadSeries(card.dataset.series, { scroll: true });
+  Array.from(root.querySelectorAll('[data-china-range] button')).forEach((button) => {
+    button.addEventListener('click', () => {
+      const next = button.dataset.years;
+      if (!next || next === chinaRange) return;
+      chinaRange = next;
+      Array.from(root.querySelectorAll('[data-china-range] button')).forEach((item) => {
+        const active = item === button;
+        item.classList.toggle('active', active);
+        item.setAttribute('aria-pressed', String(active));
+      });
+      paintChina();
+    });
   });
 
-  return () => { state.disposed = true; state.seriesToken += 1; };
+  root.addEventListener('click', (event) => {
+    if (event.target.closest('[data-transmission-retry]')) loadChina();
+  });
+
+  function renderCycle() {
+    const item = data.cycle || {};
+    paintChart('cycle', (item.trail || []).length > 0, '暂无周期轨迹', 'CFNAI 3M 与核心 CPI 同比缺少共同月份。', (el) => charts.macroQuadrant(el, { trail: item.trail, current: item.current, thresholds: item.thresholds || {} }));
+  }
+
+  function renderCurve() {
+    paintChart('curve', hasCurvePoints(curve.current) || hasCurvePoints(curve.one_year_ago), '暂无收益率曲线截面', '当前与一年前共同交易日曲线均不可用；缺失期限不会插值。', (el) => charts.yieldCurve(el, curve.current || [], curve.one_year_ago || []));
+  }
+
+  function inflationSelector() {
+    const inflation = series.inflation || {};
+    const rates = series.rates || {};
+    const spreads = series.curve_spreads || {};
+    return windowSelector([
+      ...Object.values(inflation), ...Object.values(rates), ...Object.values(spreads),
+    ], state.ranges.inflation);
+  }
+
+  function renderInflationHistory() {
+    const select = inflationSelector();
+    const suffix = state.inflationMode === 'yoy' ? 'yoy' : '3m_annualized';
+    const modeLabel = state.inflationMode === 'yoy' ? '同比' : '3 个月年化';
+    const groups = [
+      { name: `CPI ${modeLabel}`, points: select(series.inflation?.[`cpi_${suffix}`]) },
+      { name: `核心 CPI ${modeLabel}`, points: select(series.inflation?.[`core_cpi_${suffix}`]) },
+      { name: `核心 PCE ${modeLabel}`, points: select(series.inflation?.[`core_pce_${suffix}`]) },
+    ];
+    paintChart('inflation', groups.some((group) => hasPoints(group.points)), `暂无通胀${modeLabel}数据`, `CPI、核心 CPI 与核心 PCE 的${modeLabel}序列在当前窗口均不可用。`, (el) => charts.macroMultiLine(el, groups, { unit: '%', digits: 2 }));
+  }
+
+  function renderRatePanels() {
+    const select = inflationSelector();
+    const spreads = series.curve_spreads || {};
+    const spreadGroups = [
+      { name: '10Y−3M', points: select(spreads.t10y3m) },
+      { name: '10Y−2Y', points: select(spreads.t10y2y) },
+    ];
+    paintChart('spreads', spreadGroups.some((group) => hasPoints(group.points)), '暂无期限利差数据', '10Y−3M 与 10Y−2Y 的共同交易日序列在当前窗口均不可用。', (el) => charts.macroMultiLine(el, spreadGroups, {
+      unit: 'pp', digits: 2, references: [{ value: 0, label: '0 · 利差零轴' }],
+    }));
+    const rates = series.rates || {};
+    const rateGroups = [
+      { name: '10Y 名义收益率', points: select(rates.nominal10) },
+      { name: '10Y 实际收益率', points: select(rates.real10) },
+      { name: '10Y 盈亏平衡', points: select(rates.breakeven) },
+      { name: '5y5y 远期通胀（不同期限）', points: select(rates.forward5y5y), dashed: true },
+    ];
+    paintChart('real-rates', rateGroups.some((group) => hasPoints(group.points)), '暂无利率分解数据', '10Y 名义、实际、盈亏平衡与 5y5y 序列在当前窗口均不可用。', (el) => charts.macroMultiLine(el, rateGroups, { unit: '%', digits: 2 }));
+  }
+
+  function policyCorridorSource() {
+    return state.ranges.policy === 10 && state.policyHistory ? state.policyHistory : series.policy_corridor || {};
+  }
+
+  function policySelector() {
+    const corridor = policyCorridorSource();
+    const liquiditySeries = series.liquidity || {};
+    return windowSelector([
+      corridor.target_upper, corridor.target_lower, corridor.effective, corridor.sofr,
+      liquiditySeries.net_liquidity, liquiditySeries.reserves,
+    ], state.ranges.policy);
+  }
+
+  function renderCorridor() {
+    const el = $('[data-chart="corridor"]', root);
+    if (!el) return;
+    if (state.ranges.policy === 10 && !state.policyHistory) {
+      charts.clear(el);
+      if (state.policyLoading) {
+        el.innerHTML = ui.loadingInline('正在按需读取 10 年政策走廊原始序列…');
+      } else {
+        el.innerHTML = ui.emptyState('10 年政策走廊暂不可用', state.policyError || '请选择重试以读取目标上下限、EFFR 与 SOFR 原始序列。', '<button class="btn small" type="button" data-policy-retry>重试读取</button>');
+      }
+      return;
+    }
+    const select = policySelector();
+    const corridor = policyCorridorSource();
+    const groups = [
+      { name: '目标上限', points: select(corridor.target_upper), step: true },
+      { name: '目标下限', points: select(corridor.target_lower), step: true, dashed: true },
+      { name: 'EFFR', points: select(corridor.effective) },
+      { name: 'SOFR', points: select(corridor.sofr), dashed: true },
+    ];
+    paintChart('corridor', groups.some((group) => hasPoints(group.points)), '暂无政策走廊数据', '目标上下限、EFFR 与 SOFR 在当前窗口均不可用；IORB 数值仍保留在上方。', (chartEl) => charts.macroMultiLine(chartEl, groups, { unit: '%', digits: 2 }));
+  }
+
+  function renderLiquidity() {
+    const select = policySelector();
+    const liquiditySeries = series.liquidity || {};
+    const net = select(liquiditySeries.net_liquidity);
+    const reserves = select(liquiditySeries.reserves);
+    paintChart('liquidity', hasPoints(net) || hasPoints(reserves), '暂无净流动性与准备金样本', '共同周三代理与独立准备金核对在当前窗口均不可用。', (el) => charts.macroSmallMultiples(el, [
+      { name: '净流动性代理（非官方）', points: net, unit: ' B', digits: 1, valueFormatter: (value) => fmtNum(value, 0) },
+      { name: '银行准备金（独立核对）', points: reserves, unit: ' B', digits: 1, valueFormatter: (value) => fmtNum(value, 0) },
+    ]));
+  }
+
+  function renderCredit() {
+    const select = windowSelector([series.credit?.nfci], state.ranges.credit);
+    const nfci = select(series.credit?.nfci);
+    paintChart('nfci', hasPoints(nfci), '暂无 NFCI 数据', '芝加哥联储金融条件指数在当前窗口没有有效周度观测。', (el) => charts.macroLine(el, nfci, {
+      name: 'NFCI', unit: '', references: [{ value: 0, label: '0 · 长期均值' }],
+    }));
+  }
+
+  async function ensurePolicyHistory() {
+    if (state.policyHistory || state.policyLoading || state.disposed) return;
+    state.policyLoading = true;
+    state.policyError = '';
+    const token = ++state.policyToken;
+    renderCorridor();
+    try {
+      const ids = ['DFEDTARU', 'DFEDTARL', 'EFFR', 'SOFR'];
+      const payloads = await Promise.all(ids.map((id) => api.get(`/api/macro/series/${id}?years=10`, { signal, timeout: 60000 })));
+      if (token !== state.policyToken || state.disposed || !isActive()) return;
+      state.policyHistory = {
+        target_upper: payloads[0]?.points || [],
+        target_lower: payloads[1]?.points || [],
+        effective: payloads[2]?.points || [],
+        sofr: payloads[3]?.points || [],
+      };
+      state.policyLoading = false;
+      if (state.ranges.policy === 10) renderCorridor();
+    } catch (error) {
+      if (error?.name === 'AbortError' || token !== state.policyToken || state.disposed) return;
+      state.policyLoading = false;
+      state.policyError = error.message || '上游序列读取失败。';
+      if (state.ranges.policy === 10) renderCorridor();
+    }
+  }
+
+  function renderZone(zone) {
+    if (zone === 'growth') renderGrowth();
+    else if (zone === 'inflation') {
+      renderInflationHistory();
+      renderRatePanels();
+    } else if (zone === 'policy') {
+      renderCorridor();
+      renderLiquidity();
+    } else if (zone === 'credit') renderCredit();
+  }
+
+  renderGrowth();
+  renderCycle();
+  renderCurve();
+  renderInflationHistory();
+  renderRatePanels();
+  loadChina();
+  renderCorridor();
+  renderLiquidity();
+  renderCredit();
+
+  const cardGrid = $('.macro-cards', root);
+  const cardDrawer = $('[data-card-drawer]', root);
+
+  const latestOf = (points) => {
+    const list = (points || []).filter((point) => isValue(point?.v));
+    return list.length ? list[list.length - 1] : null;
+  };
+  const changeOver = (points, steps) => {
+    const list = (points || []).filter((point) => isValue(point?.v));
+    if (list.length <= steps) return null;
+    return Number(list[list.length - 1].v) - Number(list[list.length - 1 - steps].v);
+  };
+  const detailStat = (label, value, sub = '') => ({ label, value, sub });
+  const pct = (value, digits = 2) => (isValue(value) ? `${fmtNum(value, digits)}%` : '—');
+  const pp = (value, digits = 2) => (isValue(value) ? `${signed(value, digits)}pp` : '—');
+
+  function cardDetail(id) {
+    const infl = data.inflation || {};
+    const policy = data.policy || {};
+    const growth = series.growth || {};
+    const labor = series.labor || {};
+    const rates = series.rates || {};
+    const corridor = series.policy_corridor || {};
+    const creditSeries = series.credit || {};
+
+    if (id === 'CFNAIMA3') {
+      const points = growth.cfnai_3m || [];
+      const latest = latestOf(points);
+      return {
+        title: 'CFNAI 三个月移动平均',
+        sub: '月频 · 芝加哥联储全国活动指数 · 0 与 −0.70 为历史观察参考',
+        unit: '',
+        groups: [{ name: 'CFNAIMA3', points }],
+        references: [{ value: 0, label: '0 · 趋势中性' }, { value: -0.7, label: '−0.70 · 历史观察' }],
+        stats: [
+          detailStat('最新', latest ? fmtNum(latest.v, 2) : '—', latest ? `观测 ${fmtDate(latest.d)}` : ''),
+          detailStat('3 个月变化', pp(changeOver(points, 3)), '相对三个月前'),
+          detailStat('12 个月变化', pp(changeOver(points, 12)), '相对一年前'),
+        ],
+        note: '官方三个月移动平均；负值表示活动低于长期趋势，−0.70 为常用的衰退观察参考线。',
+      };
+    }
+
+    if (id === 'PCEPILFE') {
+      const release = state.pceRelease;
+      const stats = [
+        detailStat('核心 PCE 同比', pct(infl.core_pce_yoy), `观测 ${fmtDate(infl.as_of?.core_pce_yoy)}`),
+        detailStat('整体 PCE 同比', pct(infl.pce_yoy), `观测 ${fmtDate(infl.as_of?.pce_yoy)}`),
+        detailStat('核心 PCE 3M 年化', pct(infl.core_pce_3m_annualized), '最近三个月年化'),
+        detailStat('核心 PCE 环比', pct(infl.core_pce_mom), `观测 ${fmtDate(infl.as_of?.core_pce_mom)}`),
+      ];
+      if (release?.published) {
+        stats.push(detailStat('本期发布', fmtDate(release.published), 'BEA · Personal Income and Outlays'));
+      }
+      if (release?.next_release) {
+        stats.push(detailStat('下期发布', fmtDate(release.next_release), 'BEA 官方日程'));
+      }
+      return {
+        title: '核心 PCE 与整体 PCE',
+        sub: '季调月频 · 同比、环比与 3 个月年化并列展示',
+        unit: '%',
+        groups: [
+          { name: '核心 PCE 同比', points: series.inflation?.core_pce_yoy || [] },
+          { name: '整体 PCE 同比', points: series.inflation?.pce_yoy || [] },
+          { name: '核心 PCE 3M 年化', points: series.inflation?.core_pce_3m_annualized || [], dashed: true },
+        ],
+        stats,
+        note: release?.available === false
+          ? '同比=(Xt/Xt−12−1)×100；3 个月年化=(Xt/Xt−3)^4−1。BEA 发布日暂时不可用。'
+          : '同比=(Xt/Xt−12−1)×100；3 个月年化=(Xt/Xt−3)^4−1；环比由最近两期指数计算。发布日来自 BEA 官方新闻稿与日程。',
+      };
+    }
+
+    if (id === 'UNRATE') {
+      const points = labor.unrate || [];
+      const sahm = latestOf(labor.sahm);
+      const latest = latestOf(points);
+      return {
+        title: '失业率与 Sahm 规则',
+        sub: '月频 · BLS 季调失业率 · Sahm 为官方实时指标',
+        unit: '%',
+        groups: [{ name: 'UNRATE', points }],
+        stats: [
+          detailStat('最新失业率', pct(latest?.v, 1), latest ? `观测 ${fmtDate(latest.d)}` : ''),
+          detailStat('官方 Sahm', sahm ? `${fmtNum(sahm.v, 2)}pp` : '—', sahm ? `观测 ${fmtDate(sahm.d)}` : ''),
+          detailStat('3 个月变化', pp(changeOver(points, 3)), '相对三个月前'),
+          detailStat('12 个月变化', pp(changeOver(points, 12)), '相对一年前'),
+        ],
+        note: 'Sahm 规则使用官方 SAHMREALTIME，不由失业率近似重算；0.50pp 为官方规则参考。',
+      };
+    }
+
+    if (id === 'DFEDTARU') {
+      const upper = corridor.target_upper || [];
+      const lower = corridor.target_lower || [];
+      const effective = corridor.effective || [];
+      return {
+        title: '联邦基金目标区间',
+        sub: '日频 · 上限 / 下限 / EFFR · 中值仅用于展示区间位置',
+        unit: '%',
+        groups: [
+          { name: '目标上限', points: upper },
+          { name: '目标下限', points: lower },
+          { name: 'EFFR', points: effective, dashed: true },
+        ],
+        stats: [
+          detailStat('目标区间', isValue(policy.target_lower) && isValue(policy.target_upper)
+            ? `${fmtNum(policy.target_lower, 2)}%–${fmtNum(policy.target_upper, 2)}%`
+            : '—'),
+          detailStat('目标中值', pct(policy.target_mid), '上下限中点'),
+          detailStat('6 个月变化', pp(policy.target_change_6m), '中值口径'),
+          detailStat('12 个月变化', pp(policy.target_change_12m), '中值口径'),
+        ],
+        note: '目标区间来自 DFEDTARU/DFEDTARL；EFFR、SOFR、IORB 均为官方发布值。',
+      };
+    }
+
+    if (id === 'DFII10') {
+      const real = rates.real10 || [];
+      const nominal = rates.nominal10 || [];
+      const latest = latestOf(real);
+      return {
+        title: '10 年期实际收益率',
+        sub: '日频 · 名义利率与通胀预期分解',
+        unit: '%',
+        groups: [
+          { name: '10Y 实际收益率', points: real },
+          { name: '10Y 名义收益率', points: nominal, dashed: true },
+        ],
+        stats: [
+          detailStat('实际收益率', pct(latest?.v, 3), latest ? `观测 ${fmtDate(latest.d)}` : ''),
+          detailStat('10Y 盈亏平衡', pct(rates.breakeven10), '名义 − 实际'),
+          detailStat('5y5y 远期通胀', pct(rates.forward_5y5y), '五年后五年远期'),
+          detailStat('1 个月变化', pp(rates.change_1m?.real10, 3), '实际收益率'),
+        ],
+        note: '实际收益率直接使用 DFII10；盈亏平衡为 T10YIE 发布序列，不另行插值。',
+      };
+    }
+
+    const nfci = creditSeries.nfci || [];
+    const latestNfci = latestOf(nfci);
+    return {
+      title: 'NFCI 金融条件指数',
+      sub: '周频 · 芝加哥联储 · 0 为长期均值，正值偏紧',
+      unit: '',
+      groups: [{ name: 'NFCI', points: nfci }],
+      references: [{ value: 0, label: '0 · 长期均值' }],
+      stats: [
+        detailStat('最新', latestNfci ? fmtNum(latestNfci.v, 2) : '—', latestNfci ? `观测 ${fmtDate(latestNfci.d)}` : ''),
+        detailStat('4 周变化', isValue(data.credit?.nfci_change_4w) ? signed(data.credit.nfci_change_4w, 2) : '—', '四个周度观测'),
+        detailStat('12 个月变化', isValue(changeOver(nfci, 52)) ? signed(changeOver(nfci, 52), 2) : '—', '相对一年前'),
+      ],
+      note: 'NFCI 为原始周频指数；零轴为长期均值，不代表官方阈值。',
+    };
+  }
+
+  function paintCardDetail(id) {
+    const spec = cardDetail(id);
+    if (!spec) return;
+    const groups = (spec.groups || []).filter((group) => hasPoints(group.points));
+    cardDrawer.innerHTML = `
+      <div class="macro-card-drawer-head">
+        <div><span class="macro-kicker">指标详情</span><h3>${esc(spec.title)}</h3><p>${esc(spec.sub)}</p></div>
+        <button class="btn small ghost" type="button" data-drawer-close>收起</button>
+      </div>
+      <div class="macro-detail-grid">
+        <div class="macro-detail-stats">${(spec.stats || []).map((item) => `<div><span>${esc(item.label)}</span><b>${esc(item.value)}</b>${item.sub ? `<em>${esc(item.sub)}</em>` : ''}</div>`).join('')}</div>
+        <div class="chart macro-detail-chart" data-detail-chart></div>
+      </div>
+      <p class="macro-detail-note">${esc(spec.note || '')}</p>`;
+    const chartEl = $('[data-detail-chart]', cardDrawer);
+    charts.clear(chartEl);
+    if (!groups.length) {
+      chartEl.innerHTML = ui.emptyState('暂无序列', '该指标在当前概览窗口没有可用观测。');
+      return;
+    }
+    if (groups.length === 1) {
+      charts.macroLine(chartEl, groups[0].points, {
+        name: groups[0].name,
+        unit: spec.unit,
+        references: spec.references || [],
+      });
+    } else {
+      charts.macroMultiLine(chartEl, groups, { unit: spec.unit });
+    }
+  }
+
+  function setOpenCard(id) {
+    state.openCard = id;
+    cardGrid.querySelectorAll('[data-macro-card]').forEach((card) => {
+      const active = card.dataset.macroCard === id;
+      card.classList.toggle('is-active', active);
+      card.setAttribute('aria-expanded', String(active));
+    });
+    if (!id) {
+      cardDrawer.hidden = true;
+      cardDrawer.innerHTML = '';
+      return;
+    }
+    cardDrawer.hidden = false;
+    paintCardDetail(id);
+  }
+
+  api.get('/api/macro/pce-release', { signal, timeout: 8000 })
+    .then((info) => {
+      if (!isActive() || state.disposed || !info?.available) return;
+      state.pceRelease = info;
+      const obs = root.querySelector('[data-card-obs="PCEPILFE"]');
+      if (obs && info.published) obs.textContent = `发布 ${fmtDate(info.published)}`;
+      if (state.openCard === 'PCEPILFE') paintCardDetail('PCEPILFE');
+    })
+    .catch(() => {});
+
+  root.addEventListener('click', (event) => {
+    const card = event.target.closest('[data-macro-card]');
+    if (card) {
+      const id = card.dataset.macroCard;
+      setOpenCard(state.openCard === id ? '' : id);
+      return;
+    }
+    if (event.target.closest('[data-drawer-close]')) {
+      setOpenCard('');
+      return;
+    }
+    const rangeButton = event.target.closest('[data-zone-range]');
+    if (rangeButton) {
+      const zone = rangeButton.dataset.zoneRange;
+      const years = Number(rangeButton.dataset.years);
+      if (!RANGE_YEARS.includes(years) || !Object.hasOwn(state.ranges, zone)) return;
+      state.ranges[zone] = years;
+      root.querySelectorAll(`[data-range-group="${zone}"] [data-zone-range]`).forEach((button) => {
+        const active = Number(button.dataset.years) === years;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', String(active));
+      });
+      if (zone === 'policy' && years !== 10 && state.policyLoading) {
+        state.policyToken += 1;
+        state.policyLoading = false;
+      }
+      renderZone(zone);
+      if (zone === 'policy' && years === 10) ensurePolicyHistory();
+      return;
+    }
+    const modeButton = event.target.closest('[data-inflation-mode]');
+    if (modeButton) {
+      state.inflationMode = modeButton.dataset.inflationMode === 'annualized' ? 'annualized' : 'yoy';
+      root.querySelectorAll('[data-inflation-mode]').forEach((button) => {
+        const active = button.dataset.inflationMode === state.inflationMode;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', String(active));
+      });
+      renderInflationHistory();
+      return;
+    }
+    if (event.target.closest('[data-policy-retry]')) ensurePolicyHistory();
+  });
+
+  return () => {
+    state.disposed = true;
+    state.policyToken += 1;
+  };
 }

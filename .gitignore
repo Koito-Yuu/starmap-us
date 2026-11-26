@@ -1,5 +1,6 @@
 .venv/
 .cache/
+.trae/
 .trae-html-share-packages/
 __pycache__/
 *.py[cod]

@@ -144,7 +144,7 @@ function technicalGuide(params) {
     <div class="technical-guide-body">
       <p>周期按实际 K 线根数计。指标只使用当前及以前的数据，预热不足留空；未收盘 K 线会随行情变化。</p>
       ${group('主图通道', CHANNELS)}${group('趋势叠加', TRENDS)}${group('高级副图', STUDIES)}
-      <p>MA 为简单均线；RSI 使用 Wilder 平滑，完全横盘取 50；MACD 柱线为 2 ×（DIF − DEA）。递推指标会受载入历史长度影响。主图“价位”标记最近 180 根 K 线的局部摆动高低点，仅作结构参考，不是交易信号。</p>
+      <p>MA 为简单均线；RSI 使用 Wilder 平滑，完全横盘取 50；MACD 柱线为 2 ×（DIF − DEA）。递推指标会受载入历史长度影响。主图“价位”标记最近 180 根 K 线的局部摆动高低点；主图“黄金分割”以最近 180 根 K 线的最高价与最低价为锚，按 23.6% / 38.2% / 50% / 61.8% / 78.6% 绘制回撤线，仅作结构参考，不是交易信号。</p>
       <div class="technical-references"><span>方法参考</span>
         <a href="https://ta-lib.org/" target="_blank" rel="noopener noreferrer">TA-Lib</a>
         <a href="https://technical-analysis-library-in-python.readthedocs.io/en/latest/ta.html" target="_blank" rel="noopener noreferrer">ta</a>
@@ -244,10 +244,10 @@ function clampPercent(value) {
 }
 
 function sourceLabel(source) {
-  if (source === 'nasdaq') return 'Nasdaq';
-  if (source === 'eastmoney_trends') return '东方财富';
-  if (source === 'sec_edgar') return 'SEC EDGAR';
-  return '东方财富';
+  if (source === 'store' || source === 'hub') return '本地缓存日线';
+  if (source === 'sec_edgar') return '公开申报数据';
+  if (source === 'nasdaq' || source === 'yahoo') return '公开日线';
+  return '公开行情';
 }
 
 function websiteHref(value) {
@@ -261,7 +261,7 @@ function websiteHref(value) {
 function renderFinancials(rows, mode, currency, note) {
   if (!rows.length) {
     return {
-      chart: ui.emptyState('暂无财务数据', '东方财富 F10 暂未返回可用财务指标。'),
+      chart: ui.emptyState('暂无财务数据', '公开财务数据暂未返回可用指标。'),
       tiles: '',
       note: '',
     };
@@ -286,7 +286,7 @@ function renderFinancials(rows, mode, currency, note) {
 
 function analystBlock(analyst, surprises) {
   if (!analyst && !(surprises || []).length) {
-    return ui.emptyState('暂无分析师数据', 'Nasdaq 未返回评级或盈利惊喜数据。');
+    return ui.emptyState('暂无分析师数据', '公开数据暂未返回评级或盈利惊喜。');
   }
   const changes = (analyst?.changes || [])
     .map((item) => {
@@ -316,7 +316,7 @@ function analystBlock(analyst, surprises) {
       <div class="rating-badge">${esc(analyst?.mean_rating || analyst?.summary || '—')}</div>
       <div class="analyst-meta">
         <b>${analyst?.analyst_count ? `${fmtInt(analyst.analyst_count)} 家机构覆盖` : '机构覆盖数据有限'}</b><br>
-        ${esc(typeof analyst?.summary === 'string' ? analyst.summary : 'Nasdaq 分析师评级汇总')}
+        ${esc(typeof analyst?.summary === 'string' ? analyst.summary : '分析师评级汇总')}
       </div>
     </div>
     <div class="field-label" style="margin:8px 0 2px">近期评级变动</div>
@@ -335,7 +335,7 @@ function analystBlock(analyst, surprises) {
 
 function profileBlock(profile) {
   if (!profile) {
-    return ui.emptyState('暂无公司资料', '该公司可能为 ETF，或东方财富 F10 暂无收录。');
+    return ui.emptyState('暂无公司资料', '该公司可能为 ETF，或公开公司资料暂无收录。');
   }
   const website = websiteHref(profile.website);
   const facts = [
@@ -666,16 +666,16 @@ export async function mount(root, params, ctx) {
         </div>
         <div class="stock-quote">
           <div class="quote-primary">
-            <span class="price-big">${fmtPrice(price)}</span>
+            <span class="price-big" data-live="price">${fmtPrice(price)}</span>
             <span class="price-currency">USD</span>
-            <span class="quote-change ${tone(changePct)}">${fmtPct(changePct)}</span>
-            <span class="quote-change ${tone(change)}">${change !== null && change !== undefined ? `${change > 0 ? '+' : ''}${fmtNum(change, 2)}` : '—'}</span>
+            <span class="quote-change ${tone(changePct)}" data-live="change-pct">${fmtPct(changePct)}</span>
+            <span class="quote-change ${tone(change)}" data-live="change">${change !== null && change !== undefined ? `${change > 0 ? '+' : ''}${fmtNum(change, 2)}` : '—'}</span>
           </div>
           <dl class="quote-session">
-            <div><dt>开盘</dt><dd>${fmtPrice(quote.open)}</dd></div>
-            <div><dt>最高</dt><dd>${fmtPrice(quote.high)}</dd></div>
-            <div><dt>最低</dt><dd>${fmtPrice(quote.low)}</dd></div>
-            <div><dt>成交量</dt><dd>${fmtCompact(quote.volume)}</dd></div>
+            <div><dt>开盘</dt><dd data-live="open">${fmtPrice(quote.open)}</dd></div>
+            <div><dt>最高</dt><dd data-live="high">${fmtPrice(quote.high)}</dd></div>
+            <div><dt>最低</dt><dd data-live="low">${fmtPrice(quote.low)}</dd></div>
+            <div><dt>成交量</dt><dd data-live="volume">${fmtCompact(quote.volume)}</dd></div>
           </dl>
         </div>
       </div>
@@ -717,6 +717,7 @@ export async function mount(root, params, ctx) {
                   <button type="button" class="chart-toggle" data-chart-toggle="macd" title="MACD 副图">MACD</button>
                   <button type="button" class="chart-toggle" data-chart-toggle="rsi" title="RSI 副图">RSI</button>
                   <button type="button" class="chart-toggle" data-chart-toggle="levels" title="最近波段的支撑与压力">价位</button>
+                  <button type="button" class="chart-toggle" data-chart-toggle="fib" title="最近 180 根 K 线高低点的黄金分割回撤">黄金分割</button>
                   <button type="button" class="chart-toggle" data-chart-toggle="log" title="对数价格刻度">对数</button>
                 </div>
               </div>
@@ -737,7 +738,7 @@ export async function mount(root, params, ctx) {
       <div class="fundamentals-grid">
         <section class="panel">
           <div class="panel-head">
-            <div class="panel-title">财务概览 <span class="tag">${esc((financials.source || 'EASTMONEY F10').toUpperCase())}</span></div>
+            <div class="panel-title">财务概览 <span class="sub">公开财务数据</span></div>
             <div class="panel-actions">
               <div class="seg" data-fin-mode>
                 <button type="button" data-mode="annual" class="${initialFinancialMode === 'annual' ? 'active' : ''}">年报</button>
@@ -748,7 +749,7 @@ export async function mount(root, params, ctx) {
           <div class="panel-body tight">
             <div class="chart" data-fin-chart style="height:286px">${financialView.chart}</div>
             <div class="fin-tiles" data-fin-tiles>${financialView.tiles}</div>
-            <div class="field-hint" data-fin-note style="margin-top:9px">${esc(financialView.note || '数据来自东方财富 F10，单位为美元。')}</div>
+            <div class="field-hint" data-fin-note style="margin-top:9px">${esc(financialView.note || '公开财务数据，单位为美元。')}</div>
           </div>
         </section>
 
@@ -799,7 +800,7 @@ export async function mount(root, params, ctx) {
 
       <div class="detail-grid section-gap">
         <section class="panel">
-          <div class="panel-head"><div class="panel-title">分析师观点 <span class="tag">NASDAQ</span></div></div>
+          <div class="panel-head"><div class="panel-title">分析师观点 <span class="sub">公开评级与盈利数据</span></div></div>
           <div class="panel-body">${analystBlock(data.analyst, data.earnings_surprise)}</div>
         </section>
         <section class="panel">
@@ -822,14 +823,14 @@ export async function mount(root, params, ctx) {
           <div class="panel-body">${filingsBlock(data.filings)}</div>
         </section>
         <section class="panel">
-          <div class="panel-head"><div class="panel-title">股息与派息 <span class="tag">NASDAQ</span></div></div>
+          <div class="panel-head"><div class="panel-title">股息与派息 <span class="sub">公开公司行动数据</span></div></div>
           <div class="panel-body">${dividendsBlock(data.dividends)}</div>
         </section>
       </div>
 
       <section class="panel section-gap">
         <div class="panel-head">
-          <div class="panel-title">个股新闻 <span class="sub">东方财富资讯</span></div>
+          <div class="panel-title">个股新闻 <span class="sub">公开资讯</span></div>
           <div class="panel-actions"><a class="btn small ghost" href="#/overview">市场快讯</a></div>
         </div>
         <div class="panel-body">
@@ -993,7 +994,7 @@ export async function mount(root, params, ctx) {
     });
     if (chartMeta) {
       const interval = { '1m': '1分钟', '5m': '5分钟', '15m': '15分钟', '1d': '日K', '1w': '周K' }[payload.interval] || (chartIntraday ? '分时' : '日K');
-      const basis = payload.price_basis === 'forward_adjusted' ? '前复权' : payload.price_basis === 'raw' ? '原始价格' : '';
+      const basis = payload.price_basis === 'forward_adjusted' ? '前复权' : payload.price_basis === 'adjusted' ? '复权' : payload.price_basis === 'raw' ? '原始价格' : '';
       chartMeta.textContent = [`${bars.length} 根K线`, interval, sourceLabel(payload.source), basis].filter(Boolean).join(' · ');
     }
     return true;
@@ -1046,7 +1047,7 @@ export async function mount(root, params, ctx) {
       charts.financialsChart(chart, rows, financialMode);
     }
     tiles.innerHTML = view.tiles;
-    note.textContent = view.note || '数据来自东方财富 F10，单位为美元。';
+    note.textContent = view.note || '公开财务数据，单位为美元。';
     $$('[data-fin-mode] button', root).forEach((button) => {
       button.classList.toggle('active', button.dataset.mode === financialMode);
     });
@@ -1499,9 +1500,53 @@ export async function mount(root, params, ctx) {
   loadStatements();
   loadMda();
 
+  let quoteTimer = 0;
+  let quoteBusy = false;
+
+  async function refreshQuote() {
+    if (disposed || !isActive() || document.hidden || quoteBusy) return;
+    quoteBusy = true;
+    try {
+      const payload = await api.get(`/api/quotes?symbols=${encodeURIComponent(symbol)}`, { signal, timeout: 20000 });
+      if (disposed || !isActive()) return;
+      const item = (payload.items || []).find((row) => String(row.symbol || '').toUpperCase() === symbol)
+        || (payload.items || [])[0];
+      if (!item) return;
+      const priceEl = $('[data-live="price"]', root);
+      if (priceEl && isNum(item.price)) priceEl.textContent = fmtPrice(item.price);
+      const pctEl = $('[data-live="change-pct"]', root);
+      if (pctEl && isNum(item.change_pct)) {
+        pctEl.className = `quote-change ${tone(item.change_pct)}`;
+        pctEl.textContent = fmtPct(item.change_pct);
+      }
+      const changeEl = $('[data-live="change"]', root);
+      if (changeEl && isNum(item.change)) {
+        changeEl.className = `quote-change ${tone(item.change)}`;
+        changeEl.textContent = `${Number(item.change) > 0 ? '+' : ''}${fmtNum(item.change, 2)}`;
+      }
+      const session = { open: fmtPrice(item.open), high: fmtPrice(item.high), low: fmtPrice(item.low), volume: fmtCompact(item.volume) };
+      Object.entries(session).forEach(([key, text]) => {
+        const el = $(`[data-live="${key}"]`, root);
+        if (el) el.textContent = text;
+      });
+    } catch (error) {
+      if (error?.name !== 'AbortError') console.info('quote refresh skipped', error?.message || error);
+    } finally {
+      quoteBusy = false;
+    }
+  }
+
+  const onQuoteVisibility = () => {
+    if (!document.hidden) refreshQuote();
+  };
+  document.addEventListener('visibilitychange', onQuoteVisibility);
+  quoteTimer = window.setInterval(refreshQuote, 60 * 1000);
+
   return () => {
     disposed = true;
     chartToken += 1;
+    if (quoteTimer) window.clearInterval(quoteTimer);
+    document.removeEventListener('visibilitychange', onQuoteVisibility);
     document.removeEventListener('keydown', onChartKeydown);
     document.removeEventListener('click', onStudioOutside);
     document.removeEventListener('keydown', onStudioKeydown);

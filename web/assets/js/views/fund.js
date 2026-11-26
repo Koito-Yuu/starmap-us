@@ -188,7 +188,7 @@ export async function mount(root, params, ctx) {
   const benchSeries = data.benchmark?.series || [];
   const quote = data.quote || {};
   const priceLabel = quote.kind === 'market_price' ? '收盘市价' : quote.kind === 'nav' ? '单位净值' : '最新价格';
-  const basisLabel = data.return_basis === 'adjusted' ? 'Nasdaq 复权收益' : '价格收益（未含分红）';
+  const basisLabel = data.return_basis === 'adjusted' ? '复权收益' : '价格收益（未含分红）';
   const benchmarkLabel = `${data.benchmark?.symbol || 'SPY'}${data.benchmark?.basis === 'adjusted' ? ' 复权' : ' 价格'}`;
   const basisWarning = navSeries.length && benchSeries.length && !data.benchmark?.comparable
     ? '基金与 SPY 的复权口径不同：SPY 价格曲线未含分红，不用于判断超额收益；相对风险指标暂不计算。'
@@ -214,7 +214,7 @@ export async function mount(root, params, ctx) {
       <div class="stat-strip">
         ${[
           [priceLabel, fmtPrice(quote.value), `${quote.source === 'daily_history' ? '日线' : '档案快照'} · ${quote.as_of || '—'}`],
-          ['年度运营费用', isNum(expenseRatio) ? `${fmtNum(expenseRatio)}%` : '—', expense.filed ? `${expense.form} · ${expense.filed}` : 'Nasdaq 档案'],
+          ['年度运营费用', isNum(expenseRatio) ? `${fmtNum(expenseRatio)}%` : '—', expense.filed ? `${expense.form} · ${expense.filed}` : '公开基金档案'],
           ['基金净资产', compactUsd(data.net_assets), data.period_end ? `报告期 ${data.period_end}` : '未披露'],
           ['持仓数量', fmtInt(analytics.positions), analytics.basis === 'nport_full' ? 'N-PORT 全量持仓' : '仅披露前十大'],
           ['前十大权重', isNum(analytics.top10) ? `${fmtNum(analytics.top10, 1)}%` : '—', analytics.basis === 'nport_full' ? `前二十 ${isNum(analytics.top20) ? fmtNum(analytics.top20, 1) : '—'}%` : '仅公开前十大，不代表全持仓'],
@@ -342,7 +342,6 @@ export async function mount(root, params, ctx) {
               .map((item) => `<tr><td>${esc(item.title || item.name || '—')}</td><td>${item.symbol ? `<a class="link" href="#/stock/${encodeURIComponent(item.symbol)}">${esc(item.symbol)}</a>` : '—'}</td><td class="num">${isNum(item.weight) ? `${fmtNum(item.weight)}%` : '—'}</td><td class="num">${isNum(item.value) ? `${fmtCompact(item.value)}` : '—'}</td><td>${esc(item.country || '—')}</td></tr>`)
               .join('')}</tbody></table></div>`
           : '<div class="panel-body"><p class="field-hint">该基金暂无可用的 N-PORT 持仓。</p></div>',
-        `<span class="pill info">${data.source === 'sec_edgar_nport' ? 'SEC EDGAR' : 'Nasdaq'}</span>`,
       )}
 
       <div class="grid-2">

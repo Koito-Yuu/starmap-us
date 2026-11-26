@@ -23,12 +23,14 @@ from server.config import (
     US_MARKETS,
 )
 from server.data.cache import JsonCache
-from server.data.http import UpstreamError, http
+from server.data.clock import live_ttl
+from server.data.http import UpstreamError, client_for
 from server.data import nasdaq as nasdaq_data
 from server.data import tencent as tencent_data
 
 logger = logging.getLogger(__name__)
 cache = JsonCache(CACHE_DIR)
+http = client_for("eastmoney")
 
 _COOLDOWN: dict[str, float] = {}
 
@@ -368,43 +370,43 @@ async def _quote_core(symbol: str) -> dict[str, Any]:
 
 
 async def quote(symbol: str) -> dict[str, Any]:
+    # Tencent is the primary quote source: one request, full valuation fields,
+    # and it stays reachable from overseas datacenter IPs.
     try:
-        return await _quote_core(symbol)
+        alt = await tencent_data.quote(symbol)
     except Exception as exc:
-        logger.info("eastmoney quote failed for %s: %s", symbol, exc)
-    alt = await tencent_data.quote(symbol)
-    alt["kind"] = "ETF" if alt.get("is_etf") else "股票"
-    return alt
+        logger.info("tencent quote failed for %s: %s", symbol, exc)
+    else:
+        alt["kind"] = "ETF" if alt.get("is_etf") else "股票"
+        return alt
+    return await _quote_core(symbol)
 
 
 async def quotes(symbols: list[str]) -> list[dict[str, Any]]:
     requested = list(dict.fromkeys(item.strip().upper() for item in symbols if item.strip()))[:24]
     if not requested:
         return []
-    if _cooling("quote"):
-        try:
-            return await tencent_data.quotes(requested)
-        except Exception as exc:
-            logger.info("tencent bulk quotes failed: %s", exc)
-            return []
-    semaphore = asyncio.Semaphore(8)
-
-    async def one(symbol: str) -> dict[str, Any] | None:
-        async with semaphore:
-            try:
-                return await _quote_core(symbol)
-            except Exception as exc:  # partial results are still useful
-                logger.info("quote failed for %s: %s", symbol, exc)
-                return None
-
-    results = [item for item in await asyncio.gather(*(one(item) for item in requested)) if item]
+    results: list[dict[str, Any]] = []
+    try:
+        results = await tencent_data.batch_quotes(requested, concurrency=4)
+    except Exception as exc:
+        logger.info("tencent bulk quotes failed: %s", exc)
+    for item in results:
+        item.setdefault("kind", "ETF" if item.get("is_etf") else "股票")
     found = {item["symbol"] for item in results}
     missing = [symbol for symbol in requested if symbol not in found]
-    if missing:
-        try:
-            results.extend(await tencent_data.quotes(missing))
-        except Exception as exc:
-            logger.info("tencent fallback quotes failed: %s", exc)
+    if missing and not _cooling("quote"):
+        semaphore = asyncio.Semaphore(6)
+
+        async def one(symbol: str) -> dict[str, Any] | None:
+            async with semaphore:
+                try:
+                    return await asyncio.wait_for(_quote_core(symbol), timeout=5)
+                except Exception:
+                    return None
+
+        extra = [item for item in await asyncio.gather(*(one(item) for item in missing)) if item]
+        results.extend(extra)
     return results
 
 
@@ -476,17 +478,31 @@ def _merge_universe_items(
     return merged[:limit]
 
 
+def cached_universe(limit: int = 3000) -> dict[str, Any] | None:
+    """只读已有快照（含陈旧值），不触发上游刷新；用于可选字段补充。"""
+    key = f"universe:v5:{max(300, min(int(limit), 15000))}"
+    hit, value = cache.peek(key)
+    if hit:
+        return value
+    value = cache.read_stale(key)
+    return value if isinstance(value, dict) else None
+
+
 async def universe(limit: int = 3000) -> dict[str, Any]:
     limit = max(300, min(int(limit), 15000))
     key = f"universe:v5:{limit}"
-    ttl = 20 * 60
+    ttl = live_ttl(10 * 60, 30 * 60)
 
     async def factory() -> dict[str, Any]:
         if _cooling("clist"):
             raise UpstreamError("eastmoney snapshot endpoint cooling down")
-        semaphore = asyncio.Semaphore(4)
+        semaphore = asyncio.Semaphore(8)
         host_lock = asyncio.Lock()
         host_cursor = 0
+        started = time.time()
+        # 单页上限 100 行时全市场需要上百次请求；给总耗时设硬上限，
+        # 宁可返回部分快照也不让页面等满一分钟。
+        deadline = started + 22
 
         async def pick_host() -> str:
             nonlocal host_cursor
@@ -501,12 +517,15 @@ async def universe(limit: int = 3000) -> dict[str, Any]:
             size: int = 100,
             timeout: float | None = None,
         ) -> tuple[list[dict[str, Any]], int] | None:
-            host_timeout = 3.0 if timeout is None else timeout
             async with semaphore:
                 for attempt in range(tries):
+                    remaining = deadline - time.time()
+                    if remaining <= 0.5:
+                        return None
+                    host_timeout = min(3.0 if timeout is None else timeout, remaining)
                     host = await pick_host()
                     try:
-                        await asyncio.sleep(0.1 + attempt * 0.25)
+                        await asyncio.sleep(0.08 + attempt * 0.2)
                         rows, total = await _clist_page(
                             page,
                             host=host,
@@ -520,7 +539,6 @@ async def universe(limit: int = 3000) -> dict[str, Any]:
                         logger.info("universe page %s failed on %s (%s)", page, host, exc)
                 return None
 
-        started = time.time()
         probe = None
         probe_size = 100
         candidates = (
@@ -602,10 +620,11 @@ async def universe(limit: int = 3000) -> dict[str, Any]:
             "total_market": total_market or len(items),
             "source": "eastmoney",
             "updated_at": datetime.now(ET).isoformat(),
+            "complete": not missing,
         }
 
     try:
-        return await cache.get_swr(key, ttl, factory, max_stale=6 * 3600)
+        return await cache.get_swr(key, ttl, factory, max_stale=24 * 3600)
     except UpstreamError as exc:
         logger.warning("eastmoney universe unavailable (%s); using fallback", exc)
         stale = await _stale_universe_snapshot(limit)
@@ -661,6 +680,8 @@ async def screener_universe(limit: int = 14000) -> dict[str, Any]:
             "change_pct",
             "volume",
             "amount",
+            "week52_high",
+            "week52_low",
         )
         for item in items:
             quote = by_symbol.get(item.get("symbol"))
@@ -676,7 +697,7 @@ async def screener_universe(limit: int = 14000) -> dict[str, Any]:
             "enriched_count": len(by_symbol),
         }
 
-    return await cache.get_swr(key, 20 * 60, factory, persist=False, max_stale=6 * 3600)
+    return await cache.get_swr(key, live_ttl(10 * 60, 30 * 60), factory, persist=False, max_stale=6 * 3600)
 
 
 async def movers() -> dict[str, list[dict[str, Any]]]:
@@ -724,7 +745,7 @@ async def movers() -> dict[str, list[dict[str, Any]]]:
             return await from_snapshot()
         return result
 
-    return await cache.get_swr("movers:v3", 120, factory, max_stale=1800)
+    return await cache.get_swr("movers:v3", live_ttl(60, 300), factory, max_stale=1800)
 
 
 async def sector_performance() -> list[dict[str, Any]]:
@@ -793,7 +814,7 @@ async def sector_performance() -> list[dict[str, Any]]:
         result.sort(key=lambda item: item.get("change_pct") or 0, reverse=True)
         return result
 
-    return await cache.get_swr("sectors:v3", 300, factory, max_stale=1800)
+    return await cache.get_swr("sectors:v3", live_ttl(120, 300), factory, max_stale=1800)
 
 
 async def indices() -> list[dict[str, Any]]:
@@ -961,6 +982,46 @@ FALLBACK_DAYS = {
 }
 
 
+async def kline_history(symbol: str, days: int = 260) -> list[dict[str, Any]]:
+    """Daily forward-adjusted bars; one candidate in the multi-source history race."""
+    info = await resolve(symbol)
+    payload = await http.get_json(
+        f"{PUSH2HIS}/stock/kline/get",
+        params={
+            "secid": info["secid"],
+            "klt": 101,
+            "fqt": 1,
+            "lmt": max(30, min(int(days), 3000)),
+            "end": "20500101",
+            "fields1": "f1,f2,f3,f4,f5,f6",
+            "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
+        },
+        headers=EASTMONEY_HEADERS,
+        retries=0,
+        timeout=12,
+    )
+    data = (payload or {}).get("data") if isinstance(payload, dict) else None
+    lines = (data or {}).get("klines") or []
+    bars: list[dict[str, Any]] = []
+    for line in lines:
+        parts = str(line).split(",")
+        if len(parts) < 7:
+            continue
+        bar = {
+            "t": parts[0],
+            "o": _f(parts[1]),
+            "c": _f(parts[2]),
+            "h": _f(parts[3]),
+            "l": _f(parts[4]),
+            "v": _f(parts[5]),
+        }
+        if None not in (bar["o"], bar["c"], bar["h"], bar["l"]):
+            bars.append(bar)
+    if not bars:
+        raise UpstreamError(f"eastmoney kline returned no bars for {symbol}")
+    return bars[-days:]
+
+
 async def _nasdaq_candles(
     info: dict[str, Any], timeframe: str, settings: dict[str, Any], *, warmup: int = 0
 ) -> dict[str, Any]:
@@ -1007,15 +1068,65 @@ async def _nasdaq_candles(
     return result
 
 
+async def _hub_daily_candles(
+    symbol: str, timeframe: str, settings: dict[str, Any], *, warmup: int = 0
+) -> dict[str, Any]:
+    from server.data import hub
+
+    need = int(settings["lmt"]) + warmup
+    result = await hub.daily_history(symbol, need, ttl=240)
+    history = result["bars"]
+    bars = history[-settings["lmt"]:]
+    if timeframe == "YTD":
+        year = str(datetime.now(ET).year)
+        bars = [bar for bar in history if str(bar["t"])[:4] == year] or bars
+    if not bars:
+        raise UpstreamError(f"no daily candles for {symbol}")
+    resolved = None
+    try:
+        resolved = await asyncio.to_thread(
+            cache.read_stale, f"resolve:v2:{symbol.strip().upper()}"
+        )
+    except Exception:
+        resolved = None
+    payload = {
+        "symbol": str(result.get("symbol") or symbol).upper(),
+        "name": (resolved or {}).get("name") or str(symbol).upper(),
+        "secid": (resolved or {}).get("secid") or "",
+        "range": timeframe,
+        "intraday": False,
+        "interval": "1d",
+        "price_basis": result.get("basis") or "adjusted",
+        "bars": bars,
+        "source": result.get("source") or "hub",
+        "degraded": bool(result.get("stale")),
+        "cached": bool(result.get("cached")),
+    }
+    if result.get("stale"):
+        payload["note"] = "多源历史行情暂不可用，已回退到本地持久化日线。"
+    if warmup:
+        payload["warmup_bars"] = [
+            bar for bar in history if str(bar["t"]) < str(bars[0]["t"])
+        ][-warmup:]
+    return payload
+
+
 async def candles(symbol: str, timeframe: str = "1Y", *, warmup: int = 0) -> dict[str, Any]:
     timeframe = (timeframe or "1Y").upper()
     if timeframe not in RANGE_MAP:
         raise ValueError(f"unsupported range {timeframe}")
     warmup = max(0, int(warmup))
-    info = await resolve(symbol)
     settings = RANGE_MAP[timeframe]
+    if not settings["intraday"]:
+        key = f"candles:v6:{symbol.strip().upper()}:{timeframe}:{warmup}"
+
+        async def daily_factory() -> dict[str, Any]:
+            return await _hub_daily_candles(symbol, timeframe, settings, warmup=warmup)
+
+        return await cache.get(key, 180, daily_factory, persist=False)
+    info = await resolve(symbol)
     key = f"candles:v5:{info['secid']}:{timeframe}:{warmup}"
-    ttl = 120 if settings["intraday"] else 600
+    ttl = 120
 
     async def factory() -> dict[str, Any]:
         lines: list[Any] = []

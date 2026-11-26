@@ -1,6 +1,6 @@
 """自选研究页的聚合分析。
 
-这里只负责把已有数据源（东方财富日线/报价/全市场快照、Nasdaq SPY 基准）
+这里只负责把已有数据源（SQLite 日线库 / 腾讯实时报价 / 东方财富全市场快照）
 整理成一个自包含的只读快照。等权指数是由归一收盘价求均值得到的监控指标，
 不是可交易组合，也不做任何再平衡或成本假设。
 """
@@ -18,7 +18,7 @@ from datetime import datetime
 from typing import Any, Iterable, Sequence
 from zoneinfo import ZoneInfo
 
-from server.data import analysis, eastmoney, nasdaq
+from server.data import analysis, eastmoney, hub, tencent
 
 logger = logging.getLogger(__name__)
 ET = ZoneInfo("America/New_York")
@@ -28,7 +28,6 @@ DEFAULT_RANGE = "3M"
 MAX_SYMBOLS = 20
 MIN_COMMON_DAYS = 5
 MAX_PERFORMANCE_POINTS = 600
-CANDLE_TIMEFRAME = "1Y"
 BENCHMARK_SYMBOL = "SPY"
 BENCHMARK_DAYS = 420
 MAX_CONCURRENCY = 5
@@ -796,9 +795,12 @@ async def analyze(
     async def load_candles(symbol: str) -> tuple[str, dict[str, Any] | None]:
         async with semaphore:
             try:
+                # 复用 SQLite 日线库与多源竞速，避免每个自选标的单独打上游。
                 payload = await asyncio.wait_for(
-                    eastmoney.candles(symbol, CANDLE_TIMEFRAME), timeout=12
+                    hub.daily_history(symbol, 330), timeout=10
                 )
+                if payload.get("basis") and not payload.get("price_basis"):
+                    payload["price_basis"] = payload["basis"]
                 return symbol, payload
             except Exception as exc:
                 logger.info("watchlist candles failed for %s: %s", symbol, exc)
@@ -806,23 +808,26 @@ async def analyze(
 
     async def load_quotes() -> list[dict[str, Any]] | None:
         try:
-            return await asyncio.wait_for(eastmoney.quotes(tickers), timeout=8)
+            return await asyncio.wait_for(
+                tencent.batch_quotes(tickers, concurrency=4), timeout=8
+            )
         except Exception as exc:
             logger.info("watchlist quotes failed: %s", exc)
             return None
 
     async def load_universe() -> dict[str, Any] | None:
         try:
-            return await asyncio.wait_for(eastmoney.universe(3000), timeout=10)
+            return await asyncio.wait_for(eastmoney.universe(3000), timeout=8)
         except Exception as exc:
             logger.info("watchlist universe failed: %s", exc)
             return None
 
     async def load_benchmark() -> list[dict[str, Any]] | None:
         try:
-            return await asyncio.wait_for(
-                nasdaq.historical_etf(BENCHMARK_SYMBOL, BENCHMARK_DAYS), timeout=10
+            payload = await asyncio.wait_for(
+                hub.daily_history(BENCHMARK_SYMBOL, BENCHMARK_DAYS), timeout=8
             )
+            return payload.get("bars") or None
         except Exception as exc:
             logger.info("watchlist benchmark failed: %s", exc)
             return None

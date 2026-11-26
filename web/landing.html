@@ -1,0 +1,920 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="星图 STARMAP · 把行情、市场信号与宏观研究收进一个克制、高效的研究终端">
+  <meta name="theme-color" content="#000000">
+  <title>星图 STARMAP · 美股投研终端</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23000000'/%3E%3Cpath d='M16 5l2.6 8.4L27 16l-8.4 2.6L16 27l-2.6-8.4L5 16l8.4-2.6z' fill='%235ad1ff'/%3E%3C/svg%3E">
+  <link rel="preload" href="assets/fonts/ibm-plex-sans-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/noto-sans-sc-wght.woff2" as="font" type="font/woff2" crossorigin>
+  <style>
+    @font-face {
+      font-family: "IBM Plex Sans";
+      font-style: normal;
+      font-weight: 100 700;
+      font-display: swap;
+      src: url("assets/fonts/ibm-plex-sans-latin-wght.woff2") format("woff2");
+    }
+    @font-face {
+      font-family: "Noto Sans SC";
+      font-style: normal;
+      font-weight: 100 900;
+      font-display: swap;
+      src: url("assets/fonts/noto-sans-sc-wght.woff2") format("woff2");
+    }
+
+    :root {
+      --bg: #000000;
+      --text: #f7f8fa;
+      --muted: #9aa3b2;
+      --dim: #6b7280;
+      --line: rgba(255, 255, 255, 0.09);
+      --line-soft: rgba(255, 255, 255, 0.06);
+      --panel: rgba(10, 13, 18, 0.72);
+      --blue: #2563eb;
+      --cyan: #22d3ee;
+      --sans: "IBM Plex Sans", "Noto Sans SC", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      font-feature-settings: "tnum" 1, "cv02" 1, "cv03" 1;
+    }
+
+    body {
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    a { color: inherit; text-decoration: none; }
+
+    /* ---------- 背景光束 ---------- */
+    .beams {
+      position: fixed;
+      inset: 0;
+      overflow: hidden;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .beam {
+      position: absolute;
+      width: 60vw;
+      height: 80vh;
+      filter: blur(78px);
+      opacity: 0;
+      will-change: opacity;
+      animation: beam-in 2.4s ease-out 1.9s forwards;
+    }
+
+    .beam-left {
+      top: -26vh;
+      left: -24vw;
+      transform: rotate(20deg);
+      transform-origin: top left;
+      background: radial-gradient(
+        ellipse at 30% 30%,
+        rgba(160, 205, 255, 0.72) 0%,
+        rgba(70, 135, 235, 0.34) 35%,
+        rgba(70, 135, 235, 0) 70%
+      );
+    }
+
+    .beam-right {
+      top: -26vh;
+      right: -24vw;
+      transform: rotate(-20deg);
+      transform-origin: top right;
+      background: radial-gradient(
+        ellipse at 70% 30%,
+        rgba(160, 205, 255, 0.7) 0%,
+        rgba(70, 135, 235, 0.32) 35%,
+        rgba(70, 135, 235, 0) 70%
+      );
+    }
+
+    @keyframes beam-in {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+
+    /* ---------- 页面结构 ---------- */
+    .page {
+      position: relative;
+      z-index: 1;
+      width: min(1200px, calc(100% - 40px));
+      margin: 0 auto;
+      padding: 88px 0 72px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+    }
+
+    .reveal {
+      opacity: 0;
+      transform: translateY(26px);
+      animation: rise 0.95s cubic-bezier(0.16, 1, 0.3, 1) var(--delay, 0s) forwards;
+    }
+
+    @keyframes rise {
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    /* ---------- 顶部标签 ---------- */
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      padding: 7px 15px 7px 12px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.035);
+      color: #c9d2df;
+      font-size: 12.5px;
+      letter-spacing: 0.02em;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+    }
+
+    .eyebrow .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #7ee7ff;
+      box-shadow: 0 0 0 4px rgba(90, 209, 255, 0.12), 0 0 12px rgba(90, 209, 255, 0.7);
+      animation: pulse 2.8s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.55; }
+    }
+
+    /* ---------- 文案 ---------- */
+    .title {
+      margin: 28px 0 0;
+      font-size: clamp(42px, 5.6vw, 76px);
+      font-weight: 700;
+      line-height: 1.04;
+      letter-spacing: -0.045em;
+      background: linear-gradient(180deg, #ffffff 0%, #dcdfe4 48%, #9aa0aa 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      text-wrap: balance;
+    }
+
+    .subtitle {
+      max-width: 680px;
+      margin: 24px auto 0;
+      color: var(--muted);
+      font-size: clamp(15px, 1.5vw, 19px);
+      font-weight: 400;
+      line-height: 1.68;
+      letter-spacing: -0.005em;
+      text-wrap: balance;
+    }
+
+    /* ---------- 按钮 ---------- */
+    .actions {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      margin-top: 34px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 46px;
+      padding: 0 22px;
+      border-radius: 999px;
+      font-size: 14.5px;
+      font-weight: 550;
+      letter-spacing: 0.01em;
+      transition: transform 0.18s ease, box-shadow 0.24s ease, background 0.24s ease, border-color 0.24s ease;
+      will-change: transform;
+    }
+
+    .btn svg { width: 15px; height: 15px; transition: transform 0.2s ease; }
+
+    .btn-primary {
+      color: #f8fdff;
+      background: linear-gradient(100deg, #2563eb 0%, #1e8fe8 48%, #22d3ee 100%);
+      box-shadow: 0 12px 34px rgba(34, 140, 235, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    }
+
+    .btn-primary:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 18px 44px rgba(34, 160, 240, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+    }
+
+    .btn-primary:hover svg { transform: translateX(2px); }
+
+    .btn-ghost {
+      color: #d8dee8;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.035);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+
+    .btn-ghost:hover {
+      transform: translateY(-1px);
+      border-color: rgba(255, 255, 255, 0.26);
+      background: rgba(255, 255, 255, 0.06);
+    }
+
+    .btn:focus-visible {
+      outline: 2px solid rgba(90, 209, 255, 0.8);
+      outline-offset: 3px;
+    }
+
+    /* ---------- 产品舞台 ---------- */
+    .stage {
+      width: 100%;
+      margin-top: 60px;
+      perspective: 1600px;
+      display: flex;
+      justify-content: center;
+    }
+
+    .dashboard-fit {
+      width: 1150px;
+      height: 750px;
+      transform-origin: top center;
+    }
+
+    .dashboard {
+      width: 1150px;
+      height: 750px;
+      display: grid;
+      grid-template-columns: 198px minmax(0, 1fr) 268px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 22px;
+      background: rgba(8, 11, 16, 0.74);
+      box-shadow:
+        0 50px 140px rgba(0, 0, 0, 0.72),
+        0 0 0 1px rgba(255, 255, 255, 0.02) inset,
+        0 1px 0 rgba(255, 255, 255, 0.08) inset;
+      backdrop-filter: blur(26px) saturate(120%);
+      -webkit-backdrop-filter: blur(26px) saturate(120%);
+      overflow: hidden;
+      transform: perspective(1600px) rotateX(0deg) rotateY(0deg);
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform;
+    }
+
+    /* 侧边栏 */
+    .dash-side {
+      display: flex;
+      flex-direction: column;
+      padding: 20px 14px 16px;
+      border-right: 1px solid var(--line-soft);
+      background: rgba(255, 255, 255, 0.014);
+    }
+
+    .dash-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 2px 8px 22px;
+      text-align: left;
+    }
+
+    .dash-mark {
+      width: 28px;
+      height: 28px;
+      flex: none;
+      display: grid;
+      place-items: center;
+      border-radius: 8px;
+      background: linear-gradient(140deg, rgba(37, 99, 235, 0.35), rgba(34, 211, 238, 0.25));
+      border: 1px solid rgba(120, 200, 255, 0.28);
+    }
+
+    .dash-mark svg { width: 15px; height: 15px; }
+
+    .dash-brand b {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.18em;
+    }
+
+    .dash-brand small {
+      display: block;
+      margin-top: 2px;
+      color: var(--dim);
+      font-size: 10px;
+      letter-spacing: 0.06em;
+    }
+
+    .dash-nav {
+      display: grid;
+      gap: 3px;
+      text-align: left;
+    }
+
+    .dash-nav a {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      color: #8e97a6;
+      font-size: 12px;
+      transition: background 0.16s ease, color 0.16s ease;
+    }
+
+    .dash-nav a.active {
+      color: #e9f5ff;
+      background: linear-gradient(90deg, rgba(37, 99, 235, 0.22), rgba(34, 211, 238, 0.05));
+      border: 1px solid rgba(90, 180, 255, 0.18);
+    }
+
+    .dash-nav i {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: currentColor;
+      opacity: 0.55;
+    }
+
+    .dash-side-foot {
+      margin-top: auto;
+      padding: 12px 8px 0;
+      border-top: 1px solid var(--line-soft);
+      color: var(--dim);
+      font-size: 10px;
+      text-align: left;
+    }
+
+    .dash-side-foot span { color: #7ee7ff; }
+
+    /* 主区域 */
+    .dash-main {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      padding: 18px 20px 16px;
+    }
+
+    .dash-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--line-soft);
+      text-align: left;
+    }
+
+    .dash-top h2 {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+
+    .dash-top h2 small {
+      display: block;
+      margin-top: 3px;
+      color: var(--dim);
+      font-size: 10px;
+      font-weight: 400;
+      letter-spacing: 0.02em;
+    }
+
+    .live-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 9px;
+      border: 1px solid rgba(52, 211, 153, 0.22);
+      border-radius: 999px;
+      background: rgba(52, 211, 153, 0.07);
+      color: #6ee7b7;
+      font-size: 10px;
+      white-space: nowrap;
+    }
+
+    .live-pill i {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: #34d399;
+      box-shadow: 0 0 8px rgba(52, 211, 153, 0.8);
+    }
+
+    .chart-block {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      margin-top: 16px;
+      padding: 14px 14px 10px;
+      border: 1px solid var(--line-soft);
+      border-radius: 12px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), rgba(255, 255, 255, 0.008));
+      overflow: hidden;
+      text-align: left;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .chart-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .chart-head b { font-size: 11.5px; font-weight: 550; color: #d7dee8; }
+    .chart-head span { color: var(--dim); font-size: 10px; }
+
+    .chart-legend {
+      display: flex;
+      gap: 12px;
+      margin-top: 8px;
+      color: #8792a3;
+      font-size: 9.5px;
+    }
+
+    .chart-legend i {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      margin-right: 5px;
+      border-radius: 2px;
+      background: linear-gradient(180deg, #22d3ee, #2563eb);
+      vertical-align: 1px;
+    }
+
+    .chart-legend i.alt { background: linear-gradient(180deg, #93c5fd, #3b82f6); opacity: 0.55; }
+
+    .chart-grid {
+      position: relative;
+      flex: 1;
+      min-height: 170px;
+      margin-top: 14px;
+      background-image: repeating-linear-gradient(
+        to bottom,
+        rgba(255, 255, 255, 0.055) 0,
+        rgba(255, 255, 255, 0.055) 1px,
+        transparent 1px,
+        transparent 40px
+      );
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .bars {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 9px;
+      padding: 0 6px;
+    }
+
+    .bar {
+      position: relative;
+      flex: 1;
+      min-width: 0;
+      height: var(--h);
+      border-radius: 3px 3px 1px 1px;
+      background: linear-gradient(180deg, rgba(34, 211, 238, 0.95), rgba(37, 99, 235, 0.62));
+      box-shadow: 0 0 18px rgba(34, 160, 238, 0.18);
+      transform-origin: bottom;
+      animation: bar-grow 1.1s cubic-bezier(0.16, 1, 0.3, 1) var(--bd, 0s) both;
+    }
+
+    .bar.soft { background: linear-gradient(180deg, rgba(147, 197, 253, 0.5), rgba(59, 130, 246, 0.22)); box-shadow: none; }
+
+    @keyframes bar-grow {
+      from { transform: scaleY(0.02); opacity: 0; }
+      to { transform: scaleY(1); opacity: 1; }
+    }
+
+    .chart-axis {
+      display: flex;
+      justify-content: space-between;
+      margin-top: 8px;
+      color: #5f6a7a;
+      font-size: 9px;
+    }
+
+    .log-block {
+      margin-top: 12px;
+      border: 1px solid var(--line-soft);
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.014);
+      text-align: left;
+      overflow: hidden;
+    }
+
+    .log-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--line-soft);
+      color: #97a1b1;
+      font-size: 10px;
+    }
+
+    .log-head b { color: #d7dee8; font-weight: 550; }
+    .log-head span { color: #5f6a7a; font-size: 9px; }
+
+    .log-row {
+      display: grid;
+      grid-template-columns: 46px 1fr auto;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 12px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+      font-size: 10.5px;
+      color: #a6b0be;
+    }
+
+    .log-row:last-child { border-bottom: 0; }
+    .log-row time { color: #5f6a7a; font-variant-numeric: tabular-nums; }
+    .log-row b { color: #dbe2ea; font-weight: 500; }
+
+    .tag {
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 9px;
+      white-space: nowrap;
+    }
+
+    .tag.up { color: #6ee7b7; background: rgba(52, 211, 153, 0.1); }
+    .tag.down { color: #fca5a5; background: rgba(248, 113, 113, 0.1); }
+    .tag.info { color: #93c5fd; background: rgba(59, 130, 246, 0.12); }
+
+    /* 右侧配置 */
+    .dash-config {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      padding: 18px 16px;
+      border-left: 1px solid var(--line-soft);
+      background: rgba(255, 255, 255, 0.012);
+      text-align: left;
+    }
+
+    .config-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: #d7dee8;
+      font-size: 11.5px;
+      font-weight: 550;
+    }
+
+    .config-head span { color: #5f6a7a; font-size: 9px; font-weight: 400; }
+
+    .config-group { display: grid; gap: 7px; }
+
+    .config-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: #8792a3;
+      font-size: 9.5px;
+    }
+
+    .segmented {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 3px;
+      padding: 3px;
+      border: 1px solid var(--line-soft);
+      border-radius: 8px;
+      background: rgba(0, 0, 0, 0.28);
+    }
+
+    .segmented span {
+      padding: 5px 0;
+      border-radius: 5px;
+      color: #76818f;
+      font-size: 9.5px;
+      text-align: center;
+    }
+
+    .segmented span.on {
+      color: #eaf7ff;
+      background: linear-gradient(120deg, rgba(37, 99, 235, 0.5), rgba(34, 211, 238, 0.3));
+      box-shadow: 0 0 14px rgba(34, 160, 238, 0.2);
+    }
+
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 0;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+      color: #a6b0be;
+      font-size: 10px;
+    }
+
+    .switch-row:last-child { border-bottom: 0; }
+
+    .switch {
+      width: 28px;
+      height: 15px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+      position: relative;
+      flex: none;
+    }
+
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: #8b95a3;
+      transition: transform 0.2s ease;
+    }
+
+    .switch.on { background: linear-gradient(90deg, #2563eb, #22d3ee); }
+    .switch.on::after { transform: translateX(13px); background: #fff; }
+
+    .range-track {
+      position: relative;
+      height: 4px;
+      margin: 8px 0 2px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.1);
+    }
+
+    .range-track::before {
+      content: "";
+      position: absolute;
+      inset: 0 34% 0 0;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #2563eb, #22d3ee);
+    }
+
+    .range-track::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 66%;
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: #fff;
+      transform: translate(-50%, -50%);
+      box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.18);
+    }
+
+    .config-note {
+      margin-top: auto;
+      padding: 10px 11px;
+      border: 1px solid rgba(90, 180, 255, 0.12);
+      border-radius: 9px;
+      background: rgba(37, 99, 235, 0.06);
+      color: #7f8b9b;
+      font-size: 9.5px;
+      line-height: 1.6;
+    }
+
+    .config-note b { display: block; margin-bottom: 3px; color: #a9c8ea; font-weight: 550; }
+
+    /* ---------- 页脚 ---------- */
+    .foot {
+      margin-top: 44px;
+      color: #4f5865;
+      font-size: 11.5px;
+      letter-spacing: 0.01em;
+    }
+
+    @media (max-width: 760px) {
+      .page { padding-top: 64px; }
+      .title { letter-spacing: -0.035em; }
+      .subtitle { font-size: 15px; }
+      .beams { opacity: 0.8; }
+      .beam { width: 92vw; height: 62vh; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .reveal { animation: none; opacity: 1; transform: none; }
+      .beam { animation: none; opacity: 1; }
+      .bar { animation: none; }
+      .dashboard { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="beams" aria-hidden="true">
+    <div class="beam beam-left"></div>
+    <div class="beam beam-right"></div>
+  </div>
+
+  <main class="page">
+    <div class="eyebrow reveal" style="--delay: .05s">
+      <span class="dot"></span>
+      星图 STARMAP · 美股投研终端
+    </div>
+
+    <h1 class="title reveal" style="--delay: .16s">把市场噪声<br>收进一张清晰的地图</h1>
+
+    <p class="subtitle reveal" style="--delay: .3s">
+      实时行情、市场宽度、信用与波动率、宏观周期与跨境传导，
+      组织成一个克制、可审计、能快速做判断的研究界面。
+    </p>
+
+    <div class="actions reveal" style="--delay: .44s">
+      <a class="btn btn-primary" href="/app#/overview">
+        进入终端
+        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M3 8h9M8.5 4.5L12 8l-3.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </a>
+      <a class="btn btn-ghost" href="/app#/signals">查看市场信号</a>
+    </div>
+
+    <div class="stage reveal" style="--delay: .58s">
+      <div class="dashboard-fit" data-fit>
+        <div class="dashboard" data-tilt aria-label="星图终端界面预览">
+          <aside class="dash-side">
+            <div class="dash-brand">
+              <span class="dash-mark">
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z" fill="#7ee7ff"/>
+                </svg>
+              </span>
+              <span>
+                <b>STARMAP</b>
+                <small>美股投研终端</small>
+              </span>
+            </div>
+            <nav class="dash-nav">
+              <a class="active" href="/app#/overview"><i></i>市场总览</a>
+              <a href="/app#/signals"><i></i>市场信号</a>
+              <a href="/app#/macro"><i></i>宏观雷达</a>
+              <a href="/app#/screener"><i></i>智能选股</a>
+              <a href="/app#/watchlist"><i></i>自选研究</a>
+            </nav>
+            <div class="dash-side-foot">数据截至 16:00 ET<br><span>● 多源公开数据</span></div>
+          </aside>
+
+          <section class="dash-main">
+            <div class="dash-top">
+              <h2>市场信号总览<small>宽度、信用、波动率与轮动的统一视图</small></h2>
+              <span class="live-pill"><i></i>实时 · 12:41 ET</span>
+            </div>
+
+            <div class="chart-block">
+              <div class="chart-head"><b>信号强度分布</b><span>近 12 个交易时段</span></div>
+              <div class="chart-legend"><span><i></i>市场信号</span><span><i class="alt"></i>历史均值</span></div>
+              <div class="chart-grid">
+                <div class="bars">
+                  <span class="bar" style="--h: 42%; --bd: .62s"></span>
+                  <span class="bar" style="--h: 58%; --bd: .66s"></span>
+                  <span class="bar" style="--h: 36%; --bd: .70s"></span>
+                  <span class="bar" style="--h: 72%; --bd: .74s"></span>
+                  <span class="bar" style="--h: 64%; --bd: .78s"></span>
+                  <span class="bar" style="--h: 88%; --bd: .82s"></span>
+                  <span class="bar" style="--h: 54%; --bd: .86s"></span>
+                  <span class="bar" style="--h: 68%; --bd: .90s"></span>
+                  <span class="bar soft" style="--h: 48%; --bd: .94s"></span>
+                  <span class="bar" style="--h: 82%; --bd: .98s"></span>
+                  <span class="bar" style="--h: 74%; --bd: 1.02s"></span>
+                  <span class="bar" style="--h: 94%; --bd: 1.06s"></span>
+                </div>
+              </div>
+              <div class="chart-axis"><span>09:30</span><span>11:00</span><span>12:30</span><span>14:00</span><span>16:00</span></div>
+            </div>
+
+            <div class="log-block">
+              <div class="log-head"><b>研究日志</b><span>自动记录关键状态变化</span></div>
+              <div class="log-row"><time>09:41</time><span>市场宽度回升，上涨家数占比 <b>58%</b></span><span class="tag up">改善</span></div>
+              <div class="log-row"><time>09:38</time><span>HY OAS 走阔 <b>12bp</b>，信用端保持谨慎</span><span class="tag down">走阔</span></div>
+              <div class="log-row"><time>09:30</time><span>VIX 期限回到正价差，VIX3M/VIX <b>1.08</b></span><span class="tag info">结构</span></div>
+              <div class="log-row"><time>09:22</time><span>科技与通信权重集中度 <b>31.4%</b></span><span class="tag info">集中</span></div>
+            </div>
+          </section>
+
+          <aside class="dash-config">
+            <div class="config-head">视图配置<span>独立于其他研究区</span></div>
+
+            <div class="config-group">
+              <div class="config-label"><span>数据区间</span><span>6 个月</span></div>
+              <div class="segmented"><span>1M</span><span>3M</span><span class="on">6M</span><span>1Y</span></div>
+            </div>
+
+            <div class="config-group">
+              <div class="config-label"><span>信号阈值</span><span>0.65</span></div>
+              <div class="range-track"></div>
+            </div>
+
+            <div class="config-group">
+              <div class="config-label"><span>刷新频率</span><span>60 秒</span></div>
+              <div class="segmented"><span>15s</span><span class="on">60s</span><span>5m</span><span>手动</span></div>
+            </div>
+
+            <div class="config-group">
+              <div class="switch-row"><span>自动刷新</span><span class="switch on"></span></div>
+              <div class="switch-row"><span>显示信用利差</span><span class="switch on"></span></div>
+              <div class="switch-row"><span>只保留显著信号</span><span class="switch"></span></div>
+              <div class="switch-row"><span>显示宏观雷达</span><span class="switch on"></span></div>
+              <div class="switch-row"><span>跨境传导</span><span class="switch"></span></div>
+            </div>
+
+            <div class="config-note">
+              <b>口径说明</b>
+              所有指标保留观测期与样本范围；缺失数据不使用零值替代，也不跨缺口连线。
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>
+
+    <p class="foot reveal" style="--delay: .72s">公开数据可能存在延迟 · 仅供研究参考 · 不构成投资建议</p>
+  </main>
+
+  <script>
+    (function () {
+      // 兼容旧链接：/#/signals 直接进入终端对应页面
+      if (location.hash.indexOf('#/') === 0) {
+        location.replace('/app' + location.hash);
+        return;
+      }
+
+      var fit = document.querySelector('[data-fit]');
+      var stage = document.querySelector('.stage');
+      var card = document.querySelector('[data-tilt]');
+      var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      function resize() {
+        if (!fit || !stage) return;
+        var width = Math.min(1150, stage.clientWidth);
+        var scale = width / 1150;
+        fit.style.transform = 'scale(' + scale + ')';
+        stage.style.height = (750 * scale) + 'px';
+      }
+
+      resize();
+      window.addEventListener('resize', resize);
+
+      if (!card || reduce) return;
+
+      var frame = 0;
+      var targetX = 0;
+      var targetY = 0;
+      var currentX = 0;
+      var currentY = 0;
+
+      function animate() {
+        currentX += (targetX - currentX) * 0.12;
+        currentY += (targetY - currentY) * 0.12;
+        card.style.transform =
+          'perspective(1600px) rotateX(' + currentX.toFixed(2) + 'deg) rotateY(' + currentY.toFixed(2) + 'deg)';
+        if (Math.abs(targetX - currentX) > 0.01 || Math.abs(targetY - currentY) > 0.01) {
+          frame = requestAnimationFrame(animate);
+        } else {
+          frame = 0;
+        }
+      }
+
+      stage.addEventListener('mousemove', function (event) {
+        var rect = card.getBoundingClientRect();
+        var x = (event.clientX - rect.left) / rect.width - 0.5;
+        var y = (event.clientY - rect.top) / rect.height - 0.5;
+        targetY = Math.max(-5, Math.min(5, x * 9));
+        targetX = Math.max(-4, Math.min(4, -y * 7));
+        if (!frame) frame = requestAnimationFrame(animate);
+      });
+
+      stage.addEventListener('mouseleave', function () {
+        targetX = 0;
+        targetY = 0;
+        if (!frame) frame = requestAnimationFrame(animate);
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -14,8 +14,8 @@ from fastapi.staticfiles import StaticFiles
 
 from server.config import WEB_DIR
 from server.data import eastmoney
-from server.data.http import UpstreamError, http
-from server.routers import compare, funds, macro, market, portfolio, screener, stocks, watchlist
+from server.data.http import UpstreamError, close_all
+from server.routers import compare, funds, macro, market, portfolio, screener, signals, stocks, volatility, watchlist
 
 logging.basicConfig(
     level=logging.INFO,
@@ -23,29 +23,41 @@ logging.basicConfig(
     datefmt="%H:%M:%S",
 )
 logger = logging.getLogger("starmap")
+# httpx 默认把每个请求都写到 INFO，几百个上游请求会淹没日志并拖慢事件循环。
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 mimetypes.add_type("font/woff2", ".woff2")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    async def warm_one(label: str, factory, timeout: float = 45.0) -> None:
+        try:
+            await asyncio.wait_for(factory(), timeout=timeout)
+            logger.info("%s预热完成", label)
+        except asyncio.TimeoutError:
+            logger.warning("%s预热超时（%.0fs）", label, timeout)
+        except Exception as exc:
+            logger.warning("%s预热失败：%s", label, exc)
+
     async def warm() -> None:
-        try:
-            await market.overview(universe_limit=3000)
-            logger.info("市场总览预热完成")
-        except Exception as exc:
-            logger.warning("市场总览预热失败：%s", exc)
-        try:
-            await eastmoney.screener_universe(14000)
-            logger.info("选股快照预热完成")
-        except Exception as exc:
-            logger.warning("选股快照预热失败：%s", exc)
+        # 首页优先；随后并行预热其余页面，避免多个全市场扫描同时争抢上游。
+        await warm_one("市场总览", lambda: market.overview(universe_limit=3000))
+        await asyncio.gather(
+            warm_one("选股快照", lambda: eastmoney.screener_universe(14000), 75.0),
+            warm_one("市场信号", signals.overview),
+            warm_one("市场信号相关性", signals.correlation),
+            warm_one("VIX 专题", volatility.overview),
+            warm_one("宏观研究", macro.overview, 75.0),
+            warm_one("利率周期传导", macro.china_transmission, 60.0),
+        )
 
     task = asyncio.create_task(warm())
     logger.info("星图启动：http://127.0.0.1:8000")
     yield
     task.cancel()
-    await http.close()
+    await close_all()
 
 
 app = FastAPI(
@@ -56,7 +68,7 @@ app = FastAPI(
 )
 app.add_middleware(GZipMiddleware, minimum_size=1200)
 
-for module in (market, stocks, screener, compare, portfolio, macro, funds, watchlist):
+for module in (market, stocks, screener, compare, portfolio, macro, funds, watchlist, signals, volatility):
     app.include_router(module.router)
 
 
@@ -96,7 +108,12 @@ app.mount("/assets", StaticFiles(directory=WEB_DIR / "assets"), name="assets")
 
 
 @app.get("/", include_in_schema=False)
-async def index() -> FileResponse:
+async def landing() -> FileResponse:
+    return FileResponse(WEB_DIR / "landing.html")
+
+
+@app.get("/app", include_in_schema=False)
+async def app_shell() -> FileResponse:
     return FileResponse(WEB_DIR / "index.html")
 
 

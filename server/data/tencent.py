@@ -6,10 +6,11 @@ from typing import Any
 
 from server.config import BROWSER_UA, CACHE_DIR
 from server.data.cache import JsonCache
-from server.data.http import UpstreamError, http
+from server.data.http import UpstreamError, client_for
 
 logger = logging.getLogger(__name__)
 cache = JsonCache(CACHE_DIR)
+http = client_for("tencent")
 BASE = "https://qt.gtimg.cn/q="
 HEADERS = {"User-Agent": BROWSER_UA, "Referer": "https://gu.qq.com/"}
 

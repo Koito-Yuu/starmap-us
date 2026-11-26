@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Query
 
-from server.data import analysis, eastmoney, nasdaq
+from server.data import analysis, eastmoney, hub, tencent
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["compare"])
@@ -56,27 +56,42 @@ async def compare(symbols: str = Query(..., min_length=1), range: str = Query("1
         if range in INTRADAY:
             return None
         try:
-            return await nasdaq.historical_etf("SPY", BENCHMARK_DAYS.get(range, 420))
+            payload = await asyncio.wait_for(
+                hub.daily_history("SPY", BENCHMARK_DAYS.get(range, 420)), timeout=10
+            )
+            return payload.get("bars") or None
         except Exception as exc:
             logger.info("benchmark fetch failed: %s", exc)
             errors.append("SPY 基准获取失败")
             return None
 
+    async def fetch_quotes() -> dict[str, dict[str, Any]]:
+        try:
+            items = await asyncio.wait_for(
+                tencent.batch_quotes([entry["symbol"] for entry in entries], concurrency=3),
+                timeout=8,
+            )
+        except Exception as exc:
+            logger.info("compare quotes failed: %s", exc)
+            return {}
+        return {
+            item["symbol"]: {
+                "price": item.get("price"),
+                "change_pct": item.get("change_pct"),
+                "market_cap": item.get("market_cap"),
+                "pe": item.get("pe"),
+            }
+            for item in items
+            if item.get("symbol")
+        }
+
     benchmark_task = asyncio.create_task(fetch_benchmark())
     entries = [entry for entry in await asyncio.gather(*(fetch(item) for item in tickers)) if entry]
+    quotes_task = asyncio.create_task(fetch_quotes())
     benchmark_bars = await benchmark_task
     result = analysis.compare(entries, benchmark_bars)
     result["sources"] = {entry["symbol"]: entry.get("source") for entry in entries}
-    quote_items = await eastmoney.quotes([entry["symbol"] for entry in entries])
-    result["quotes"] = {
-        item["symbol"]: {
-            "price": item.get("price"),
-            "change_pct": item.get("change_pct"),
-            "market_cap": item.get("market_cap"),
-            "pe": item.get("pe"),
-        }
-        for item in quote_items
-    }
+    result["quotes"] = await quotes_task
     result["range"] = range
     result["errors"] = errors
     result["as_of"] = datetime.now(ET).isoformat(timespec="seconds")

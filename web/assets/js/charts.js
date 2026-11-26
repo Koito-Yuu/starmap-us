@@ -12,7 +12,7 @@ import {
 const registry = new Map();
 const live = new Set();
 
-const FONT = "Inter, 'Noto Sans SC', 'Segoe UI', system-ui, sans-serif";
+const FONT = cssVar('--sans', '"IBM Plex Sans", "Noto Sans SC", "Segoe UI", system-ui, sans-serif');
 
 const C = {
   get text() { return color('--chart-text', '#e9eefb'); },
@@ -53,10 +53,10 @@ export function palette() {
 function base() {
   return {
     backgroundColor: 'transparent',
-    animation: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    animation: true,
     textStyle: { fontFamily: FONT, color: C.dim, fontSize: 12 },
-    animationDuration: 420,
-    animationDurationUpdate: 240,
+    animationDuration: 160,
+    animationDurationUpdate: 150,
     animationEasing: 'cubicOut',
   };
 }
@@ -201,6 +201,11 @@ function horizontalBarGradient(hex, { strong = 0.62, soft = 0.2, negative = fals
   };
 }
 
+function hasLargeSeries(option) {
+  const series = Array.isArray(option?.series) ? option.series : option?.series ? [option.series] : [];
+  return series.some((item) => Array.isArray(item?.data) && item.data.length > 600);
+}
+
 export function create(el, option, { onClick } = {}) {
   if (!el || !window.echarts) return null;
   const previous = registry.get(el);
@@ -211,7 +216,9 @@ export function create(el, option, { onClick } = {}) {
     registry.delete(el);
   }
   const chart = window.echarts.init(el, null, { renderer: 'canvas' });
-  chart.setOption({ ...base(), ...option }, { notMerge: true });
+  const settings = { ...base(), ...option };
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || hasLargeSeries(settings)) settings.animation = false;
+  chart.setOption(settings, { notMerge: true });
   if (onClick) chart.on('click', onClick);
   registry.set(el, chart);
   live.add(chart);
@@ -309,7 +316,7 @@ export function treemap(el, items, { onSelect } = {}) {
   return create(
     el,
     {
-      animationDuration: 500,
+      animation: false,
       tooltip: {
         trigger: 'item',
         backgroundColor: color('--chart-tooltip-bg', 'rgba(8, 14, 24, 0.97)'),
@@ -474,7 +481,7 @@ export function candles(
     .filter((period) => Number.isFinite(period) && period > 0);
   P.ma_periods = periods.length ? periods : indicatorDefaults.ma_periods.slice();
   const prefs = {
-    ma: false, macd: false, rsi: false, levels: false, log: false,
+    ma: false, macd: false, rsi: false, levels: false, fib: false, log: false,
     channel: 'none', trend: 'none', study: 'none', ...overlays,
   };
   const up = color('--up', '#34d399');
@@ -701,7 +708,7 @@ export function candles(
         },
       }),
       grid: { left: 8, right: 14, top: 16, bottom: 8, containLabel: true },
-      xAxis: categoryAxis(dates, { axisLabel: { fontSize: mobile ? 10 : 11.5, formatter: labelFormatter }, boundaryGap: false }),
+      xAxis: categoryAxis(dates, { axisLabel: { fontSize: mobile ? 11 : 11.5, formatter: labelFormatter }, boundaryGap: false }),
       yAxis: valueAxis({ axisLabel: { color: C.mute, fontSize: 12, fontFamily: FONT, formatter: (value) => fmtPrice(value) } }),
       series: [{
         name: '价格', type: 'line', data: values, smooth: 0.15, symbol: 'none', connectNulls: false,
@@ -748,6 +755,40 @@ export function candles(
       .map((item, index) => ({ ...item, side: 'resistance', label: `R${index + 1}` }));
     return [...supports, ...resistances];
   })();
+  const fibRetracement = (() => {
+    if (!prefs.fib || intraday) return null;
+    const span = Math.min(180, data.length);
+    let high = null;
+    let low = null;
+    let highIndex = -1;
+    let lowIndex = -1;
+    for (let index = data.length - span; index < data.length; index += 1) {
+      const bar = data[index];
+      const highValue = num(bar?.h);
+      const lowValue = num(bar?.l);
+      if (highValue !== null && (high === null || highValue >= high)) {
+        high = highValue;
+        highIndex = index;
+      }
+      if (lowValue !== null && (low === null || lowValue <= low)) {
+        low = lowValue;
+        lowIndex = index;
+      }
+    }
+    if (high === null || low === null || high <= low) return null;
+    // 低点先出现视为上行波段（从高点向下回撤），反之从低点向上回撤。
+    const direction = lowIndex <= highIndex ? 'up' : 'down';
+    const rangeValue = high - low;
+    return {
+      high,
+      low,
+      direction,
+      levels: [0.236, 0.382, 0.5, 0.618, 0.786].map((ratio) => ({
+        ratio,
+        value: direction === 'up' ? high - rangeValue * ratio : low + rangeValue * ratio,
+      })),
+    };
+  })();
   const volumeData = data.map((bar) => ({
     value: isNum(bar.c) ? num(bar.v) : null,
     itemStyle: { color: isNum(bar.o) && isNum(bar.c) ? (Number(bar.c) >= Number(bar.o) ? up : down) : C.mute, opacity: 0.45 },
@@ -767,7 +808,7 @@ export function candles(
     titles.push({
       text: title, left: plotLeft, top: cursor - 20, padding: 0,
       textStyle: {
-        color: C.dim, fontSize: mobile ? 10 : 11, fontFamily: FONT, fontWeight: 500,
+        color: C.dim, fontSize: mobile ? 11 : 12, fontFamily: FONT, fontWeight: 500,
         width: Math.max(160, width - plotLeft - plotRight), overflow: 'truncate',
         rich: { a: { color: C.mute }, b: { color: accent }, c: { color: gold }, d: { color: violet }, e: { color: up }, f: { color: down } },
       },
@@ -775,7 +816,7 @@ export function candles(
     yAxes.push(valueAxis({
       gridIndex: index, position: 'right', splitNumber: index === 0 ? 4 : 2,
       axisLabel: {
-        color: C.mute, fontSize: mobile ? 10 : 11, fontFamily: FONT,
+        color: C.mute, fontSize: mobile ? 11 : 12, fontFamily: FONT,
         width: plotRight - 10, overflow: 'truncate', margin: 8, hideOverlap: true, formatter,
       },
       axisPointer: { label: { formatter: (params) => formatter(params.value) } },
@@ -784,7 +825,7 @@ export function candles(
     cursor += height + 32;
     return index;
   };
-  const mainTitle = ['价格', logScale ? '对数' : '', channel?.name, supertrend ? 'Supertrend' : kamaValues ? `KAMA${P.kama_period}` : '', maDefs.length ? 'MA' : ''].filter(Boolean).join(' · ');
+  const mainTitle = ['价格', logScale ? '对数' : '', fibRetracement ? '黄金分割' : '', channel?.name, supertrend ? 'Supertrend' : kamaValues ? `KAMA${P.kama_period}` : '', maDefs.length ? 'MA' : ''].filter(Boolean).join(' · ');
   addPane(330, mainTitle, priceAxis);
   addPane(65, `成交量 · 股${volMaDefs.length ? '   {c|VMA5}  {b|VMA20}' : ''}`, compactAxis, { min: 0, splitLine: { show: false } });
   const macdGrid = macd ? addPane(110, `MACD (${P.macd_fast},${P.macd_slow},${P.macd_signal})   {b|DIF}  {c|DEA} · 柱×2`, compactAxis, { scale: false }) : -1;
@@ -804,13 +845,13 @@ export function candles(
   }
   const xAxes = grids.map((_, index) => categoryAxis(dates, {
     gridIndex: index, boundaryGap: true,
-    axisLabel: index === grids.length - 1 ? { fontSize: mobile ? 10 : 11.5, formatter: labelFormatter, hideOverlap: true } : { show: false },
+    axisLabel: index === grids.length - 1 ? { fontSize: mobile ? 11 : 11.5, formatter: labelFormatter, hideOverlap: true } : { show: false },
     axisLine: index === grids.length - 1 ? { lineStyle: { color: C.border } } : { show: false },
     axisPointer: { show: true, snap: true, label: { show: index === grids.length - 1 } },
   }));
   const referenceLines = (values, showLabel = true) => ({
     silent: true, symbol: 'none',
-    label: { show: showLabel, color: C.mute, fontSize: 9, fontFamily: FONT, position: 'insideEndTop' },
+    label: { show: showLabel, color: C.mute, fontSize: 11, fontFamily: FONT, position: 'insideEndTop' },
     lineStyle: { color: C.mute, opacity: 0.45, type: 'dashed' },
     data: values.map((value) => ({ yAxis: value })),
   });
@@ -832,7 +873,7 @@ export function candles(
             position: item.side === 'support' ? 'insideStartBottom' : 'insideStartTop',
             formatter: `${item.label} ${fmtPrice(item.value)}`,
             color: item.side === 'support' ? up : down,
-            fontSize: 9.5,
+            fontSize: 11,
             fontFamily: FONT,
             padding: [1, 3],
           },
@@ -841,6 +882,24 @@ export function candles(
             opacity: 0.32,
             width: 0.9,
             type: [4, 4],
+          },
+        })),
+        ...(fibRetracement?.levels || []).map((item) => ({
+          yAxis: item.value,
+          label: {
+            show: true,
+            position: 'insideEndBottom',
+            formatter: `${fmtNum(item.ratio * 100, 1)}% ${fmtPrice(item.value)}`,
+            color: gold,
+            fontSize: 11,
+            fontFamily: FONT,
+            padding: [0, 3],
+          },
+          lineStyle: {
+            color: gold,
+            opacity: item.ratio === 0.618 ? 0.6 : 0.32,
+            width: item.ratio === 0.618 ? 1.1 : 0.8,
+            type: [6, 4],
           },
         })),
         ...(lastClose !== null ? [{
@@ -853,7 +912,7 @@ export function candles(
             backgroundColor: lastClose >= Number(data[data.length - 2]?.c) ? up : down,
             padding: [2, 5],
             borderRadius: 3,
-            fontSize: 10,
+            fontSize: 11,
             fontWeight: 600,
             fontFamily: FONT,
           },
@@ -1019,14 +1078,14 @@ export function candles(
     yAxis: yAxes,
     dataZoom: [{
       type: 'inside', xAxisIndex: zoomAxes, filterMode: 'none', ...zoomState,
-      zoomOnMouseWheel: 'ctrl', moveOnMouseMove: true, moveOnMouseWheel: false,
+      zoomOnMouseWheel: true, moveOnMouseMove: true, moveOnMouseWheel: false,
     }, {
       type: 'slider', xAxisIndex: zoomAxes, filterMode: 'none', ...zoomState,
       left: plotLeft, right: plotRight, bottom: 6, height: 20,
       showDataShadow: false, brushSelect: false, showDetail: !mobile,
       borderColor: C.border, backgroundColor: C.grid, fillerColor: hexToRgba(accent, 0.12),
       handleStyle: { color: accent, borderColor: accent },
-      textStyle: { color: C.mute, fontSize: 10, fontFamily: FONT },
+      textStyle: { color: C.mute, fontSize: 11, fontFamily: FONT },
       labelFormatter: (value, valueStr) => labelFormatter(valueStr ?? dates[Math.round(value)] ?? ''),
     }],
     series,
@@ -1104,12 +1163,12 @@ export function financialsChart(el, rows, mode = 'annual') {
     yAxis: [
       valueAxis({
         name: '十亿美元',
-        nameTextStyle: { color: C.mute, fontSize: 10, padding: [0, 0, 0, 0] },
+        nameTextStyle: { color: C.mute, fontSize: 11, padding: [0, 0, 0, 0] },
         axisLabel: { color: C.mute, fontSize: 11.5, fontFamily: FONT, formatter: (value) => fmtNum(value, 0) },
       }),
       valueAxis({
         name: '%',
-        nameTextStyle: { color: C.mute, fontSize: 10 },
+        nameTextStyle: { color: C.mute, fontSize: 11 },
         axisLabel: { color: C.mute, fontSize: 11.5, fontFamily: FONT, formatter: (value) => `${value}` },
         splitLine: { show: false },
       }),
@@ -1194,7 +1253,7 @@ export function cashflowChart(el, items) {
     }),
     yAxis: valueAxis({
       name: '十亿美元',
-      nameTextStyle: { color: C.mute, fontSize: 10 },
+      nameTextStyle: { color: C.mute, fontSize: 11 },
       axisLabel: { color: C.mute, fontSize: 11.5, fontFamily: FONT, formatter: (value) => fmtNum(value, 0) },
     }),
     series: [
@@ -1273,12 +1332,12 @@ export function earningsQualityChart(el, rows, ratios, mode = 'annual') {
     yAxis: [
       valueAxis({
         name: '十亿美元',
-        nameTextStyle: { color: C.mute, fontSize: 10 },
+        nameTextStyle: { color: C.mute, fontSize: 11 },
         axisLabel: { color: C.mute, fontSize: 11.5, fontFamily: FONT, formatter: (value) => fmtNum(value, 0) },
       }),
       valueAxis({
         name: '%',
-        nameTextStyle: { color: C.mute, fontSize: 10 },
+        nameTextStyle: { color: C.mute, fontSize: 11 },
         axisLabel: { color: C.mute, fontSize: 11.5, fontFamily: FONT, formatter: (value) => `${value}` },
         splitLine: { show: false },
       }),
@@ -1585,7 +1644,7 @@ export function riskReturnScatter(el, metrics, { labels = {} } = {}) {
           total: item.total_return,
           sharpe: item.sharpe,
           drawdown: item.max_drawdown,
-          itemStyle: { color: colors[index % colors.length], shadowBlur: 10, shadowColor: hexToRgba(colors[index % colors.length], 0.35) },
+          itemStyle: { color: colors[index % colors.length] },
         })),
         label: {
           show: true,
@@ -1603,7 +1662,7 @@ export function riskReturnScatter(el, metrics, { labels = {} } = {}) {
           lineStyle: { color: C.border, type: 'dashed' },
           data: [{ yAxis: 0 }],
         },
-        emphasis: { scale: 1.5 },
+        emphasis: { scale: 1.2 },
       },
     ],
   });
@@ -1619,7 +1678,7 @@ export function correlationHeatmap(el, { symbols = [], matrix = [] }) {
   });
   const compact = el.clientWidth < 560;
   const rotate = compact && symbols.length > 5 ? 38 : 0;
-  const labelSize = compact || symbols.length > 8 ? 10.5 : 12;
+  const labelSize = compact || symbols.length > 8 ? 11 : 12;
   return create(el, {
     tooltip: {
       trigger: 'item',
@@ -1731,7 +1790,7 @@ export function breadthGauge(el, ratio) {
   const value = isNum(ratio) ? Number(ratio) : 0;
   const up = value >= 50 ? color('--up', '#34d399') : color('--down', '#f65c6c');
   return create(el, {
-    animationDuration: 600,
+    animationDuration: 160,
     series: [
       {
         type: 'gauge',
@@ -1777,76 +1836,136 @@ function macroDates(points, formatter) {
   return { dates, formatter: formatter || fallback };
 }
 
-export function macroLine(el, points, { color: hex = null, unit = '', name = '', threshold = null, labelFormatter = null } = {}) {
-  const clean = (points || []).filter((point) => isNum(point.v));
-  if (!clean.length) return null;
+function macroCreate(el, option) {
+  return create(el, { animationDuration: 160, animationDurationUpdate: 150, ...option });
+}
+
+function macroReferenceLine(references, unit = '') {
+  const list = (references || [])
+    .map((reference) => (isNum(reference) ? { value: Number(reference) } : reference))
+    .filter((reference) => reference && isNum(reference.value));
+  if (!list.length) return undefined;
+  return {
+    silent: true,
+    symbol: 'none',
+    label: {
+      show: true,
+      color: C.mute,
+      fontSize: 11,
+      fontFamily: FONT,
+      position: 'insideEndTop',
+      formatter: (params) => params.data.referenceLabel,
+    },
+    lineStyle: { color: C.mute, opacity: 0.52, type: 'dashed', width: 1 },
+    data: list.map((reference) => ({
+      yAxis: Number(reference.value),
+      referenceLabel: reference.label || `参考 ${fmtNum(reference.value, 2)}${unit}`,
+      ...(reference.color ? { lineStyle: { color: reference.color, type: 'dashed' } } : {}),
+    })),
+  };
+}
+
+function macroPointList(points) {
+  return (Array.isArray(points) ? points : []).filter((point) => point && point.d);
+}
+
+function macroTimeLabel(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+export function macroLine(
+  el,
+  points,
+  {
+    color: hex = null,
+    unit = '',
+    name = '',
+    threshold = null,
+    references = [],
+    labelFormatter = null,
+    valueFormatter = null,
+    digits = 2,
+    area = true,
+    step = false,
+  } = {},
+) {
+  const clean = macroPointList(points);
+  if (!clean.some((point) => isNum(point.v))) return null;
   const lineColor = hex || color('--accent', '#5ad1ff');
   const { dates, formatter } = macroDates(clean, labelFormatter);
-  const values = clean.map((point) => Number(point.v));
-  return create(el, {
+  const values = clean.map((point) => (isNum(point.v) ? Number(point.v) : null));
+  const referenceList = references.length ? references : (threshold !== null ? [{ value: threshold }] : []);
+  return macroCreate(el, {
     tooltip: tooltip({
       formatter: (params) => {
         const index = params?.[0]?.dataIndex;
         const point = clean[index];
         if (!point) return '';
-        return `<div style="font-family:${FONT};font-size:12px;line-height:1.7"><div style="color:${C.mute}">${point.d}</div><div style="display:flex;justify-content:space-between;gap:20px"><span>${name || '数值'}</span><span style="color:${lineColor}">${Number(point.v).toFixed(2)}${unit}</span></div></div>`;
+        const value = isNum(point.v) ? `${fmtNum(point.v, digits)}${esc(unit)}` : '—';
+        return `<div style="font-family:${FONT};font-size:12px;line-height:1.7"><div style="color:${C.mute}">${esc(point.d)}</div><div style="display:flex;justify-content:space-between;gap:20px"><span>${esc(name || '数值')}</span><span style="color:${lineColor}">${value}</span></div></div>`;
       },
     }),
-    grid: { left: 8, right: 14, top: 16, bottom: 6, containLabel: true },
+    grid: { left: 8, right: 14, top: referenceList.length ? 26 : 16, bottom: 6, containLabel: true },
     xAxis: categoryAxis(dates, {
       axisLabel: { color: C.mute, fontSize: 11.5, fontFamily: FONT, formatter, hideOverlap: true },
     }),
     yAxis: valueAxis({
       scale: true,
-      axisLabel: { color: C.mute, fontSize: 11.5, fontFamily: FONT, formatter: (value) => `${value}${unit}` },
+      axisLabel: {
+        color: C.mute,
+        fontSize: 11.5,
+        fontFamily: FONT,
+        formatter: valueFormatter || ((value) => `${value}${unit}`),
+      },
     }),
     series: [
       {
         type: 'line',
         name: name || '数值',
         data: values,
-        smooth: 0.18,
+        smooth: false,
+        step: step ? 'end' : false,
+        connectNulls: false,
         symbol: 'none',
         lineStyle: { width: 1.7, color: lineColor },
-        areaStyle: { color: areaGradient(lineColor, 0.16) },
-        markLine: threshold !== null
-          ? {
-              silent: true,
-              symbol: 'none',
-              label: { color: C.mute, fontSize: 11.5, formatter: `阈值 ${threshold}${unit}`, position: 'insideEndTop' },
-              lineStyle: { color: hexToRgba(color('--down', '#f65c6c'), 0.55), type: 'dashed' },
-              data: [{ yAxis: threshold }],
-            }
-          : undefined,
+        itemStyle: { color: lineColor },
+        areaStyle: area ? { color: areaGradient(lineColor, 0.12) } : undefined,
+        markLine: macroReferenceLine(referenceList, unit),
       },
     ],
   });
 }
 
-export function macroMultiLine(el, groups, { unit = '%', valueFormatter = null } = {}) {
-  const list = (groups || []).filter((group) => Array.isArray(group.points) && group.points.length);
+export function macroMultiLine(
+  el,
+  groups,
+  { unit = '%', valueFormatter = null, digits = 2, references = [] } = {},
+) {
+  const list = (groups || []).filter((group) => (
+    Array.isArray(group.points) && group.points.some((point) => isNum(point?.v))
+  ));
   if (!list.length) return null;
   const colors = palette();
-  const formatter = (value) => {
-    const text = String(value);
-    return text.slice(0, 7);
-  };
-  return create(el, {
+  return macroCreate(el, {
     tooltip: tooltip({
       formatter: (params) => {
-        const date = params?.[0]?.axisValueLabel || '';
+        const firstValue = params?.[0]?.value;
+        const date = Array.isArray(firstValue) ? firstValue[0] : params?.[0]?.axisValueLabel || '';
         const rows = params
-          .filter((item) => isNum(item.value))
-          .map(
-            (item) =>
-              `<div style="display:flex;justify-content:space-between;gap:20px"><span style="color:${item.color}">${esc(item.seriesName)}</span><span>${Number(item.value).toFixed(2)}${unit}</span></div>`,
-          )
+          .map((item) => {
+            const raw = Array.isArray(item.value) ? item.value[1] : item.value;
+            if (!isNum(raw)) return '';
+            return `<div style="display:flex;justify-content:space-between;gap:20px"><span style="color:${item.color}">${esc(item.seriesName)}</span><span>${fmtNum(raw, digits)}${esc(unit)}</span></div>`;
+          })
+          .filter(Boolean)
           .join('');
         return `<div style="font-family:${FONT};font-size:12px;min-width:160px"><div style="color:${C.mute};margin-bottom:3px">${esc(date)}</div>${rows}</div>`;
       },
     }),
     legend: legend({ data: list.map((group) => group.name) }),
-    grid: { left: 8, right: 14, top: 30, bottom: 5, containLabel: true },
+    grid: { left: 8, right: 14, top: 34, bottom: 5, containLabel: true },
     xAxis: {
       type: 'time',
       axisLine: { lineStyle: { color: C.border } },
@@ -1856,11 +1975,7 @@ export function macroMultiLine(el, groups, { unit = '%', valueFormatter = null }
         fontSize: 11.5,
         fontFamily: FONT,
         hideOverlap: true,
-        formatter: (value) => {
-          const date = new Date(value);
-          if (Number.isNaN(date.getTime())) return '';
-          return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
-        },
+        formatter: macroTimeLabel,
       },
       splitLine: { show: false },
     },
@@ -1878,69 +1993,250 @@ export function macroMultiLine(el, groups, { unit = '%', valueFormatter = null }
       return {
         name: group.name,
         type: 'line',
-        data: group.points.filter((point) => isNum(point.v)).map((point) => [point.d, Number(point.v)]),
-        smooth: group.step ? false : 0.16,
+        data: macroPointList(group.points).map((point) => [
+          point.d,
+          isNum(point.v) ? Number(point.v) : null,
+        ]),
+        smooth: false,
         step: group.step ? 'end' : false,
+        connectNulls: false,
         symbol: 'none',
         lineStyle: { width: 1.6, color: lineColor, type: group.dashed ? 'dashed' : 'solid' },
         itemStyle: { color: lineColor },
         emphasis: { focus: 'series' },
-        areaStyle: group.area ? { color: areaGradient(lineColor, 0.14) } : undefined,
+        areaStyle: group.area ? { color: areaGradient(lineColor, 0.12) } : undefined,
+        markLine: index === 0 ? macroReferenceLine(references, unit) : undefined,
       };
     }),
   });
 }
 
-export function yieldCurve(el, current, previous) {
-  const currentList = (current || []).filter((item) => isNum(item.value));
-  if (!currentList.length) return null;
-  const accent = color('--accent', '#5ad1ff');
-  const muted = color('--text-mute', '#61718c');
-  const terms = currentList.map((item) => item.term);
-  const prevMap = new Map((previous || []).map((item) => [item.term, item.value]));
-  return create(el, {
+export function macroBarLine(
+  el,
+  bars,
+  lines = [],
+  { unit = '', valueFormatter = null, digits = 2, references = [] } = {},
+) {
+  const barGroup = bars || {};
+  const lineGroups = (lines || []).filter((group) => Array.isArray(group.points));
+  const allGroups = [barGroup, ...lineGroups];
+  const dates = Array.from(new Set(
+    allGroups.flatMap((group) => macroPointList(group.points).map((point) => String(point.d))),
+  )).sort();
+  const hasBars = macroPointList(barGroup.points).some((point) => isNum(point.v));
+  const hasLines = lineGroups.some((group) => group.points.some((point) => isNum(point?.v)));
+  if (!dates.length || (!hasBars && !hasLines)) return null;
+  const colors = palette();
+  const colorMap = new Map();
+  const align = (points) => {
+    const values = new Map(macroPointList(points).map((point) => [String(point.d), point.v]));
+    return dates.map((date) => (isNum(values.get(date)) ? Number(values.get(date)) : null));
+  };
+  const { formatter } = macroDates(dates.map((d) => ({ d })));
+  const series = [];
+  if (hasBars) {
+    const barColor = barGroup.color || colors[0];
+    colorMap.set(barGroup.name || '数值', barColor);
+    series.push({
+      name: barGroup.name || '数值',
+      type: 'bar',
+      data: align(barGroup.points).map((value) => barPoint(value, barColor)),
+      barMaxWidth: 20,
+      barCategoryGap: '34%',
+      markLine: macroReferenceLine(references, unit),
+    });
+  }
+  lineGroups.forEach((group, index) => {
+    if (!group.points.some((point) => isNum(point?.v))) return;
+    const lineColor = group.color || colors[(index + (hasBars ? 1 : 0)) % colors.length];
+    colorMap.set(group.name, lineColor);
+    series.push({
+      name: group.name,
+      type: 'line',
+      data: align(group.points),
+      smooth: false,
+      step: group.step ? 'end' : false,
+      connectNulls: false,
+      symbol: 'none',
+      lineStyle: { width: 1.6, color: lineColor, type: group.dashed ? 'dashed' : 'solid' },
+      itemStyle: { color: lineColor },
+      markLine: !hasBars && index === 0 ? macroReferenceLine(references, unit) : undefined,
+    });
+  });
+  return macroCreate(el, {
     tooltip: tooltip({
       formatter: (params) => {
-        const rows = params
-          .map(
-            (item) =>
-              `<div style="display:flex;justify-content:space-between;gap:20px"><span style="color:${item.color}">${item.seriesName}</span><span>${Number(item.value).toFixed(2)}%</span></div>`,
-          )
-          .join('');
-        return `<div style="font-family:${FONT};font-size:12px;min-width:150px"><div style="color:${C.mute};margin-bottom:3px">${params?.[0]?.axisValue || ''} 期限</div>${rows}</div>`;
+        const date = params?.[0]?.axisValue || '';
+        const rows = params.map((item) => {
+          if (!isNum(item.value)) return '';
+          const tint = colorMap.get(item.seriesName) || C.text;
+          return `<div style="display:flex;justify-content:space-between;gap:20px"><span style="color:${tint}">${esc(item.seriesName)}</span><span>${fmtNum(item.value, digits)}${esc(unit)}</span></div>`;
+        }).filter(Boolean).join('');
+        return `<div style="font-family:${FONT};font-size:12px;min-width:160px"><div style="color:${C.mute};margin-bottom:3px">${esc(date)}</div>${rows}</div>`;
       },
     }),
-    legend: legend({ data: ['当前曲线', '一年前'] }),
-    grid: { left: 8, right: 18, top: 30, bottom: 6, containLabel: true },
+    legend: legend({ data: series.map((item) => item.name) }),
+    grid: { left: 8, right: 14, top: 34, bottom: 6, containLabel: true },
+    xAxis: categoryAxis(dates, {
+      boundaryGap: true,
+      axisLabel: { color: C.mute, fontSize: 11.5, fontFamily: FONT, formatter, hideOverlap: true },
+    }),
+    yAxis: valueAxis({
+      scale: true,
+      axisLabel: {
+        color: C.mute,
+        fontSize: 11.5,
+        fontFamily: FONT,
+        formatter: valueFormatter || ((value) => `${value}${unit}`),
+      },
+    }),
+    series,
+  });
+}
+
+export function macroBar(el, points, options = {}) {
+  return macroBarLine(el, { name: options.name || '数值', points, color: options.color }, [], options);
+}
+
+export function macroSmallMultiples(el, panes) {
+  const list = (panes || []).filter((pane) => Array.isArray(pane.points));
+  if (!list.length || !list.some((pane) => pane.points.some((point) => isNum(point?.v)))) return null;
+  const colors = palette();
+  const height = el.clientHeight || 270;
+  const top = 28;
+  const bottom = 24;
+  const gap = 38;
+  const paneHeight = Math.max(44, (height - top - bottom - gap * (list.length - 1)) / list.length);
+  const allDates = list.flatMap((pane) => macroPointList(pane.points).map((point) => point.d)).sort();
+  const domain = allDates.length ? { min: allDates[0], max: allDates[allDates.length - 1] } : {};
+  const grids = [];
+  const titles = [];
+  const xAxis = [];
+  const yAxis = [];
+  const series = [];
+  const tooltipMeta = new Map();
+  list.forEach((pane, index) => {
+    const gridTop = top + index * (paneHeight + gap);
+    const tint = pane.color || colors[index % colors.length];
+    const unit = pane.unit || '';
+    const digits = pane.digits ?? 2;
+    grids.push({ left: 8, right: 14, top: gridTop, height: paneHeight, containLabel: true });
+    titles.push({
+      text: `${pane.name}${pane.points.some((point) => isNum(point?.v)) ? '' : ' · 暂无观测'}`,
+      left: 8,
+      top: gridTop - 19,
+      padding: 0,
+      textStyle: { color: C.dim, fontSize: 11, fontFamily: FONT, fontWeight: 500 },
+    });
+    xAxis.push({
+      type: 'time',
+      gridIndex: index,
+      ...domain,
+      axisLine: { lineStyle: { color: C.border } },
+      axisTick: { show: false },
+      axisLabel: index === list.length - 1
+        ? { color: C.mute, fontSize: 11, fontFamily: FONT, hideOverlap: true, formatter: macroTimeLabel }
+        : { show: false },
+      splitLine: { show: false },
+    });
+    yAxis.push(valueAxis({
+      gridIndex: index,
+      scale: true,
+      splitNumber: 3,
+      axisLabel: {
+        color: C.mute,
+        fontSize: 11,
+        fontFamily: FONT,
+        formatter: pane.valueFormatter || ((value) => `${value}${unit}`),
+      },
+    }));
+    series.push({
+      name: pane.name,
+      type: 'line',
+      xAxisIndex: index,
+      yAxisIndex: index,
+      data: macroPointList(pane.points).map((point) => [point.d, isNum(point.v) ? Number(point.v) : null]),
+      smooth: false,
+      step: pane.step ? 'end' : false,
+      connectNulls: false,
+      symbol: 'none',
+      lineStyle: { width: 1.55, color: tint, type: pane.dashed ? 'dashed' : 'solid' },
+      itemStyle: { color: tint },
+      markLine: macroReferenceLine(pane.references || [], unit),
+    });
+    tooltipMeta.set(pane.name, { unit, digits });
+  });
+  return macroCreate(el, {
+    axisPointer: { link: [{ xAxisIndex: 'all' }] },
+    tooltip: tooltip({
+      formatter: (params) => {
+        const firstValue = params?.[0]?.value;
+        const date = Array.isArray(firstValue) ? firstValue[0] : params?.[0]?.axisValueLabel || '';
+        const rows = params.map((item) => {
+          const raw = Array.isArray(item.value) ? item.value[1] : item.value;
+          if (!isNum(raw)) return '';
+          const meta = tooltipMeta.get(item.seriesName) || { unit: '', digits: 2 };
+          return `<div style="display:flex;justify-content:space-between;gap:20px"><span style="color:${item.color}">${esc(item.seriesName)}</span><span>${fmtNum(raw, meta.digits)}${esc(meta.unit)}</span></div>`;
+        }).filter(Boolean).join('');
+        return `<div style="font-family:${FONT};font-size:12px;min-width:160px"><div style="color:${C.mute};margin-bottom:3px">${esc(date)}</div>${rows}</div>`;
+      },
+    }),
+    title: titles,
+    grid: grids,
+    xAxis,
+    yAxis,
+    series,
+  });
+}
+
+export function yieldCurve(el, current, previous) {
+  const currentList = Array.isArray(current) ? current : [];
+  const previousList = Array.isArray(previous) ? previous : [];
+  const terms = (currentList.length ? currentList : previousList).map((item) => item.term);
+  const currentMap = new Map(currentList.map((item) => [item.term, item]));
+  const previousMap = new Map(previousList.map((item) => [item.term, item]));
+  const hasCurrent = currentList.some((item) => isNum(item.value));
+  const hasPrevious = previousList.some((item) => isNum(item.value));
+  if (!terms.length || (!hasCurrent && !hasPrevious)) return null;
+  const accent = color('--accent', '#5ad1ff');
+  const muted = color('--text-mute', '#61718c');
+  const groups = [
+    { name: '当前曲线', points: currentMap, color: accent, dashed: false, show: hasCurrent },
+    { name: '一年前', points: previousMap, color: muted, dashed: true, show: hasPrevious },
+  ].filter((group) => group.show);
+  return macroCreate(el, {
+    tooltip: tooltip({
+      formatter: (params) => {
+        const rows = params.map((item) => {
+          const raw = item.data?.value;
+          if (!isNum(raw)) return '';
+          const asOf = item.data?.asOf || '—';
+          return `<div style="display:flex;justify-content:space-between;gap:20px"><span style="color:${item.color}">${esc(item.seriesName)}</span><span>${fmtNum(raw, 2)}% · ${esc(asOf)}</span></div>`;
+        }).filter(Boolean).join('');
+        return `<div style="font-family:${FONT};font-size:12px;min-width:220px"><div style="color:${C.mute};margin-bottom:3px">${esc(params?.[0]?.axisValue || '')} 期限</div>${rows}</div>`;
+      },
+    }),
+    legend: legend({ data: groups.map((group) => group.name) }),
+    grid: { left: 8, right: 18, top: 34, bottom: 6, containLabel: true },
     xAxis: categoryAxis(terms, { boundaryGap: false }),
     yAxis: valueAxis({
       scale: true,
       axisLabel: { color: C.mute, fontSize: 11.5, fontFamily: FONT, formatter: (value) => `${Number(value).toFixed(1)}%` },
     }),
-    series: [
-      {
-        name: '当前曲线',
-        type: 'line',
-        data: currentList.map((item) => Number(item.value)),
-        smooth: 0.2,
-        symbol: 'circle',
-        symbolSize: 5,
-        lineStyle: { width: 2, color: accent },
-        itemStyle: { color: accent },
-        areaStyle: { color: areaGradient(accent, 0.13) },
-      },
-      {
-        name: '一年前',
-        type: 'line',
-        data: terms.map((term) => (isNum(prevMap.get(term)) ? Number(prevMap.get(term)) : null)),
-        smooth: 0.2,
-        symbol: 'circle',
-        symbolSize: 4,
-        connectNulls: true,
-        lineStyle: { width: 1.2, color: muted, type: 'dashed' },
-        itemStyle: { color: muted },
-      },
-    ],
+    series: groups.map((group) => ({
+      name: group.name,
+      type: 'line',
+      data: terms.map((term) => {
+        const point = group.points.get(term);
+        return { value: isNum(point?.value) ? Number(point.value) : null, asOf: point?.as_of || null };
+      }),
+      smooth: false,
+      connectNulls: false,
+      symbol: 'circle',
+      symbolSize: group.dashed ? 4 : 5,
+      lineStyle: { width: group.dashed ? 1.2 : 2, color: group.color, type: group.dashed ? 'dashed' : 'solid' },
+      itemStyle: { color: group.color },
+    })),
   });
 }
 
@@ -2013,7 +2309,7 @@ export function macroQuadrant(el, { trail = [], current = null, thresholds = {} 
         return `<div style="font-family:${FONT};font-size:12px;line-height:1.7"><div style="color:${C.mute};margin-bottom:2px">${esc(value[2] || '')}</div><div>增长动能 <b>${Number(value[0]).toFixed(2)}</b></div><div>核心通胀 <b>${Number(value[1]).toFixed(2)}%</b></div></div>`;
       },
     }),
-    grid: { left: 10, right: 18, top: 18, bottom: 14, containLabel: true },
+    grid: { left: 44, right: 18, top: 18, bottom: 34, containLabel: true },
     xAxis: valueAxis({
       name: '增长动能 · CFNAI 3M',
       nameLocation: 'middle',
@@ -2066,6 +2362,228 @@ export function macroQuadrant(el, { trail = [], current = null, thresholds = {} 
           }
         : { type: 'scatter', data: [] },
     ],
+  });
+}
+
+const CHINA_INDEX_COLORS = { sh: '#3d5a80', cyb: '#14b8a6', kc50: '#8b5cf6' };
+const CHINA_RATE_COLOR = '#c2703d';
+
+function yearsBefore(date, years) {
+  return `${Number(String(date).slice(0, 4)) - years}${String(date).slice(4)}`;
+}
+
+export function chinaTransmission(el, payload, { range = 'all' } = {}) {
+  const indexes = (payload?.indexes || []).filter((item) => item?.points?.length);
+  if (!el || !indexes.length) return null;
+  const anchor = indexes.find((item) => item.id === 'sh') || indexes[0];
+  const lastDay = anchor.points[anchor.points.length - 1].d;
+  const cutoff = range === '5y' ? yearsBefore(lastDay, 5) : range === '10y' ? yearsBefore(lastDay, 10) : '0000-00-00';
+  const dates = anchor.points.filter((point) => point.d >= cutoff).map((point) => point.d);
+  if (!dates.length) return null;
+  const maps = Object.fromEntries(
+    indexes.map((item) => [item.id, new Map(item.points.map((point) => [point.d, point.c]))]),
+  );
+  const steps = payload?.policy?.steps || [];
+  let stepIndex = 0;
+  while (stepIndex + 1 < steps.length && steps[stepIndex + 1].d <= dates[0]) stepIndex += 1;
+  let rate = steps[stepIndex]?.v ?? null;
+  const rateData = dates.map((day) => {
+    while (stepIndex + 1 < steps.length && steps[stepIndex + 1].d <= day) {
+      stepIndex += 1;
+      rate = steps[stepIndex].v;
+    }
+    return rate;
+  });
+  const snap = (day) => dates.find((item) => item >= day) || dates[dates.length - 1];
+  const phases = (payload?.policy?.phases || []).filter((phase) => phase.end >= dates[0]);
+  const areas = phases.map((phase) => [
+    {
+      xAxis: snap(phase.start),
+      itemStyle: {
+        color:
+          phase.kind === 'up'
+            ? 'rgba(246, 92, 108, 0.075)'
+            : phase.kind === 'down'
+              ? 'rgba(52, 211, 153, 0.08)'
+              : 'rgba(148, 163, 184, 0.07)',
+      },
+      label: {
+        show: true,
+        position: 'insideTop',
+        formatter: phase.label,
+        color: C.mute,
+        fontSize: 9.5,
+        fontFamily: FONT,
+      },
+    },
+    { xAxis: snap(phase.end) },
+  ]);
+  return create(el, {
+    animation: false,
+    grid: { left: 6, right: 34, top: 30, bottom: 2, containLabel: true },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'line' },
+      backgroundColor: color('--chart-tooltip-bg', 'rgba(8, 14, 24, 0.97)'),
+      borderColor: color('--chart-tooltip-border', 'rgba(126, 160, 214, 0.26)'),
+      borderWidth: 1,
+      padding: [8, 11],
+      textStyle: { color: C.text, fontSize: 12, fontFamily: FONT },
+      formatter: (params) => {
+        const rows = (params || [])
+          .filter((item) => isNum(item.value))
+          .map((item) => {
+            if (item.seriesName === '政策利率中点') return `${item.marker} ${esc(item.seriesName)}：${Number(item.value).toFixed(2)}%`;
+            return `${item.marker} ${esc(item.seriesName)}：${Number(item.value).toFixed(2)}`;
+          })
+          .join('<br/>');
+        return `${params?.[0]?.axisValueLabel || ''}<br/>${rows}`;
+      },
+    },
+    legend: {
+      type: 'scroll',
+      top: 0,
+      left: 0,
+      right: 0,
+      itemWidth: 9,
+      itemHeight: 8,
+      itemGap: 12,
+      textStyle: { color: C.mute, fontSize: 10.5, fontFamily: FONT },
+      data: [...indexes.map((item) => item.label), '政策利率中点'],
+    },
+    xAxis: {
+      type: 'category',
+      data: dates,
+      boundaryGap: false,
+      axisLabel: {
+        color: C.mute,
+        fontSize: 10,
+        fontFamily: FONT,
+        formatter: (value) => String(value).slice(0, 7),
+        interval: Math.max(0, Math.floor(dates.length / 8) - 1),
+      },
+      axisLine: { lineStyle: { color: C.border } },
+      axisTick: { show: false },
+    },
+    yAxis: [
+      {
+        type: 'log',
+        min: 400,
+        max: 10000,
+        splitNumber: 5,
+        axisLabel: {
+          color: C.mute,
+          fontSize: 10,
+          fontFamily: FONT,
+          formatter: (value) => (value >= 1000 ? `${Number(value) / 1000}k` : String(value)),
+        },
+        splitLine: { lineStyle: { color: C.grid } },
+      },
+      {
+        type: 'value',
+        min: 0,
+        max: 6,
+        position: 'right',
+        axisLabel: { color: C.mute, fontSize: 10, fontFamily: FONT, formatter: '{value}%' },
+        splitLine: { show: false },
+      },
+    ],
+    series: [
+      ...indexes.map((item, index) => ({
+        name: item.label,
+        type: 'line',
+        data: dates.map((day) => maps[item.id]?.get(day) ?? null),
+        showSymbol: false,
+        connectNulls: false,
+        smooth: false,
+        lineStyle: { width: index === 0 ? 1.7 : 1.4, color: CHINA_INDEX_COLORS[item.id] || undefined },
+        itemStyle: { color: CHINA_INDEX_COLORS[item.id] || undefined },
+        markArea: index === 0 && areas.length ? { silent: true, data: areas } : undefined,
+      })),
+      {
+        name: '政策利率中点',
+        type: 'line',
+        step: 'end',
+        yAxisIndex: 1,
+        data: rateData,
+        showSymbol: false,
+        silent: true,
+        lineStyle: { width: 1.8, color: CHINA_RATE_COLOR },
+        itemStyle: { color: CHINA_RATE_COLOR },
+        z: 4,
+      },
+    ],
+  });
+}
+
+export function chinaCycleBars(el, payload) {
+  const segments = (payload?.segments || []).filter((item) => item?.label);
+  const indexes = (payload?.indexes || []).filter((item) => CHINA_INDEX_COLORS[item.id]);
+  if (!el || !segments.length || !indexes.length) return null;
+  return create(el, {
+    animation: false,
+    grid: { left: 6, right: 6, top: 22, bottom: 2, containLabel: true },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      backgroundColor: color('--chart-tooltip-bg', 'rgba(8, 14, 24, 0.97)'),
+      borderColor: color('--chart-tooltip-border', 'rgba(126, 160, 214, 0.26)'),
+      borderWidth: 1,
+      padding: [8, 11],
+      textStyle: { color: C.text, fontSize: 12, fontFamily: FONT },
+      formatter: (params) => {
+        const row = segments[params?.[0]?.dataIndex];
+        if (!row) return '';
+        const lines = (params || [])
+          .filter((item) => isNum(item.value))
+          .map((item) => `${item.marker} ${esc(item.seriesName)}：${Number(item.value) > 0 ? '+' : ''}${Number(item.value).toFixed(1)}%`)
+          .join('<br/>');
+        return `<div style="margin-bottom:3px;color:${C.mute}">${esc(row.label)} · ${esc(row.range)}</div>${lines}`;
+      },
+    },
+    xAxis: {
+      type: 'category',
+      data: segments.map((item) => `${item.label}\n${item.range}`),
+      axisLabel: {
+        color: C.mute,
+        fontSize: 10,
+        fontFamily: FONT,
+        lineHeight: 14,
+        formatter: (value) => value,
+      },
+      axisLine: { lineStyle: { color: C.border } },
+      axisTick: { show: false },
+    },
+    yAxis: {
+      type: 'value',
+      axisLabel: { color: C.mute, fontSize: 10, fontFamily: FONT, formatter: '{value}%' },
+      splitLine: { lineStyle: { color: C.grid, type: [3, 3] } },
+    },
+    series: indexes.map((item) => ({
+      name: item.label,
+      type: 'bar',
+      barMaxWidth: 18,
+      labelLayout: { hideOverlap: true },
+      data: segments.map((row) => {
+        const value = row.returns?.[item.id];
+        return {
+          value,
+          itemStyle: {
+            color: CHINA_INDEX_COLORS[item.id],
+            opacity: isNum(value) ? 0.9 : 0,
+            borderRadius: Number(value) >= 0 ? [3, 3, 0, 0] : [0, 0, 3, 3],
+          },
+          label: {
+            show: isNum(value),
+            position: Number(value) >= 0 ? 'top' : 'bottom',
+            formatter: `${Number(value) > 0 ? '+' : ''}${Number(value).toFixed(0)}%`,
+            color: C.mute,
+            fontSize: 9,
+            fontFamily: FONT,
+          },
+        };
+      }),
+    })),
   });
 }
 

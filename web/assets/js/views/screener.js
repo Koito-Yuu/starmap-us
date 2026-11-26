@@ -54,12 +54,6 @@ function toNumber(value) {
   return Number.isFinite(number) ? number : null;
 }
 
-function sourceLabel(source) {
-  if (source === 'nasdaq_screener') return 'Nasdaq 备用快照';
-  if (source === 'eastmoney+nasdaq') return '东方财富缓存 + Nasdaq';
-  return '东方财富全市场';
-}
-
 function sortArrow(key, state) {
   if (state.sortKey !== key) return '';
   return `<span class="sort-arrow">${state.sortDir === 'asc' ? '▲' : '▼'}</span>`;
@@ -144,7 +138,7 @@ export async function mount(root, params, ctx) {
     .sort((a, b) => b.count - a.count);
 
   const coverage = state.source === 'nasdaq_screener'
-    ? `Nasdaq 备用快照 ${fmtInt(state.totalMarket)} 只标的 · 已载入 ${fmtInt(state.items.length)} 只可筛选标的${state.enriched === 'tencent' ? ` · 腾讯补全 ${fmtInt(state.enrichedCount)} 只估值与动量` : ''}`
+    ? `备用公开快照 ${fmtInt(state.totalMarket)} 只标的 · 已载入 ${fmtInt(state.items.length)} 只可筛选标的${state.enriched === 'tencent' ? ` · 缓存补全 ${fmtInt(state.enrichedCount)} 只估值与动量` : ''}`
     : `全市场 ${fmtInt(state.totalMarket)} 只美股 · 已载入 ${fmtInt(state.items.length)} 只可筛选标的`;
   root.innerHTML = `
     <section class="view">
@@ -152,11 +146,11 @@ export async function mount(root, params, ctx) {
         eyebrow: meta.eyebrow,
         title: '智能选股',
         sub: coverage,
-        actions: `${asOfBadge(state.updatedAt)}<span class="pill info">${esc(sourceLabel(state.source))}</span>`,
+        actions: asOfBadge(state.updatedAt),
       })}
       ${
         state.source === 'eastmoney+nasdaq' && state.enriched !== 'tencent'
-          ? ui.warnBanner('东方财富快照暂不可用：前 3,000 只沿用最近缓存，其余来自 Nasdaq 补充；估值与动量字段覆盖不完整。上游恢复后重新加载页面将抓取完整快照。')
+          ? ui.warnBanner('主快照暂不可用：前 3,000 只沿用最近缓存，其余来自备用公开数据；估值与动量字段覆盖不完整。上游恢复后重新加载页面将抓取完整快照。')
           : state.hasFundamentals
             ? ''
             : ui.warnBanner('当前快照来自备用数据源，PE、PB、股息与动量字段不可用，仅支持行情与行业筛选。')

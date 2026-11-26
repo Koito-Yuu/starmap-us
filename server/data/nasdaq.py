@@ -3,22 +3,44 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from server.config import CACHE_DIR, NASDAQ_HEADERS
 from server.data.cache import JsonCache
-from server.data.http import UpstreamError, http
+from server.data.http import UpstreamError, client_for
 
 logger = logging.getLogger(__name__)
 cache = JsonCache(CACHE_DIR)
+http = client_for("nasdaq")
 ET = ZoneInfo("America/New_York")
 BASE = "https://api.nasdaq.com/api"
 SPECIAL_SECURITY_RE = re.compile(
     r"\b(?:warrants?|units|rights?|preferred|preference|notes?|debentures?|bonds?)\b",
     re.I,
 )
+
+# Nasdaq 对本网络长期返回 403；连续失败后快速熔断，避免每次页面都等超时。
+_BREAKER_LIMIT = 3
+_BREAKER_COOLDOWN = 180.0
+_breaker = {"failures": 0, "down_until": 0.0}
+
+
+def _breaker_open() -> bool:
+    return time.time() < _breaker["down_until"]
+
+
+def _note_result(ok: bool) -> None:
+    if ok:
+        _breaker["failures"] = 0
+        return
+    _breaker["failures"] += 1
+    if _breaker["failures"] >= _BREAKER_LIMIT:
+        _breaker["down_until"] = time.time() + _BREAKER_COOLDOWN
+        _breaker["failures"] = 0
+        logger.info("nasdaq circuit open for %.0fs", _BREAKER_COOLDOWN)
 
 
 def _num(value: Any) -> float | None:
@@ -34,12 +56,18 @@ def _num(value: Any) -> float | None:
 
 
 async def _data(path: str, params: dict[str, Any] | None = None) -> Any:
-    payload = await http.get_json(
-        f"{BASE}/{path}",
-        params=params,
-        headers=NASDAQ_HEADERS,
-        optional=True,
-    )
+    if _breaker_open():
+        return None
+    try:
+        payload = await http.get_json(
+            f"{BASE}/{path}",
+            params=params,
+            headers=NASDAQ_HEADERS,
+        )
+    except UpstreamError:
+        _note_result(False)
+        return None
+    _note_result(True)
     return (payload or {}).get("data") if isinstance(payload, dict) else None
 
 
@@ -222,6 +250,7 @@ async def screener_universe(limit: int = 4000) -> list[dict[str, Any]]:
                     "chg_60d": None,
                     "chg_ytd": None,
                     "industry": str(row.get("industry") or row.get("sector") or "其他"),
+                    "sector": str(row.get("sector") or ""),
                     "dividend_yield": None,
                     "is_etf": any(token in upper for token in ("ETF", "ETP", "FUND")),
                 }
@@ -231,6 +260,19 @@ async def screener_universe(limit: int = 4000) -> list[dict[str, Any]]:
 
     items = await cache.get(key, 30 * 60, factory)
     return items[:limit]
+
+
+async def nasdaq100_symbols() -> list[str]:
+    async def factory() -> list[str]:
+        payload = await _data("quote/list-type/nasdaq100", {"assetclass": "stocks"})
+        rows = (((payload or {}).get("data") or {}).get("data") or {}).get("rows") or []
+        return [
+            str(row.get("symbol") or "").strip().upper()
+            for row in rows
+            if row.get("symbol")
+        ]
+
+    return await cache.get("nasdaq100:v1", 24 * 3600, factory)
 
 
 async def analyst(symbol: str) -> dict[str, Any] | None:
@@ -370,3 +412,10 @@ async def earnings_calendar(days: int = 7) -> list[dict[str, Any]]:
         return flat[:30]
 
     return await cache.get(key, 6 * 3600, factory)
+
+
+def cached_earnings(days: int = 7) -> list[dict[str, Any]] | None:
+    """读取上一次成功落盘的财报日历，用于上游超时时的静默降级。"""
+    start = datetime.now(ET).date()
+    value = cache.read_stale(f"nasdaq-earnings:{start.isoformat()}:{days}")
+    return value if isinstance(value, list) else None

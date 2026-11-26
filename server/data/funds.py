@@ -7,6 +7,7 @@ XML，费率与目标走 497K 摘要说明书。N-PORT 为季度数据，缓存�
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import html
 import logging
 import re
@@ -16,7 +17,7 @@ from typing import Any
 from xml.etree import ElementTree as ET
 
 from server.config import CACHE_DIR, SEC_HEADERS
-from server.data import analysis, nasdaq
+from server.data import analysis, hub, nasdaq
 from server.data.cache import JsonCache
 from server.data.http import UpstreamError, http
 
@@ -150,7 +151,7 @@ async def _ticker_names() -> dict[str, str]:
     """EDGAR 公司名 → 股票代码，用于把 N-PORT 持仓映射成可点击的美股代码。"""
 
     async def factory() -> dict[str, str]:
-        payload = await http.get_json(TICKER_MAP_URL, headers=SEC_HEADERS, retries=1, timeout=45)
+        payload = await http.get_json(TICKER_MAP_URL, headers=SEC_HEADERS, retries=0, timeout=20)
         candidates: dict[str, set[str]] = defaultdict(set)
         for item in (payload or {}).values() if isinstance(payload, dict) else []:
             if not isinstance(item, dict):
@@ -185,7 +186,7 @@ async def resolve_fund(ticker: str) -> dict[str, Any]:
     async def factory() -> dict[str, Any]:
         await _throttle()
         text = await http.get_text(
-            ATOM_URL.format(ticker=query), headers=SEC_HEADERS, retries=1, timeout=30
+            ATOM_URL.format(ticker=query), headers=SEC_HEADERS, retries=0, timeout=15
         )
         cik = re.search(r"<cik>\s*(\d{1,10})\s*</cik>", text)
         name = re.search(r"<conformed-name>\s*(.*?)\s*</conformed-name>", text, re.S)
@@ -204,7 +205,7 @@ async def _filings(cik: str) -> dict[str, list[dict[str, Any]]]:
     async def factory() -> dict[str, list[dict[str, Any]]]:
         await _throttle()
         payload = await http.get_json(
-            SUBMISSIONS_URL.format(cik=cik), headers=SEC_HEADERS, retries=1, timeout=45
+            SUBMISSIONS_URL.format(cik=cik), headers=SEC_HEADERS, retries=0, timeout=20
         )
         recent = (((payload or {}).get("filings") or {}).get("recent") or {}) if isinstance(payload, dict) else {}
         forms = recent.get("form") or []
@@ -431,7 +432,7 @@ async def _nport_report(cik: str, filings: list[dict[str, Any]], hint: str = "")
             )
             try:
                 await _throttle()
-                raw = await http.get_bytes(url, headers=SEC_HEADERS, retries=1, timeout=60)
+                raw = await http.get_bytes(url, headers=SEC_HEADERS, retries=0, timeout=25)
                 report = _parse_nport(raw.decode("utf-8", errors="replace"))
             except Exception as exc:
                 errors.append(f"{row['accession']}: {exc}")
@@ -812,7 +813,7 @@ async def _prospectus(cik: str, filings: list[dict[str, Any]], ticker: str, hint
         )
         try:
             await _throttle()
-            raw = await http.get_bytes(url, headers=SEC_HEADERS, retries=1, timeout=30)
+            raw = await http.get_bytes(url, headers=SEC_HEADERS, retries=0, timeout=20)
             parsed = _parse_prospectus(raw.decode("utf-8", errors="replace"), ticker, column)
         except Exception as exc:
             logger.warning("prospectus parse failed for %s: %s", url, exc)
@@ -891,9 +892,12 @@ def _clean_nav(bars: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 async def _profile(ticker: str) -> dict[str, Any]:
-    meta = await _safe(nasdaq.fund_meta(ticker), "profile", {})
-    bars = await _safe(nasdaq.fund_history(ticker, HISTORY_DAYS), "history", []) if meta else []
-    return {"meta": meta or {}, "bars": _clean_nav(bars or [])}
+    meta, history = await asyncio.gather(
+        _safe(nasdaq.fund_meta(ticker), "profile", {}),
+        _safe(hub.daily_history(ticker, HISTORY_DAYS), "history", {}),
+    )
+    bars = (history or {}).get("bars") or []
+    return {"meta": meta or {}, "bars": _clean_nav(bars)}
 
 
 def _return_series(bars: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str]:
@@ -924,8 +928,20 @@ def _period_returns(bars: list[dict[str, Any]]) -> dict[str, Any]:
 
 async def fund_report(ticker: str, *, watch: list[str] | None = None) -> dict[str, Any]:
     """基金档案 + 净值分析 + N-PORT 持仓集中度 + 与自选的重叠，一次请求返回。"""
-
     query = (ticker or "").strip().upper()
+    watch_set = {str(item).upper() for item in (watch or []) if str(item).strip()}
+    digest = hashlib.sha1(",".join(sorted(watch_set)).encode("utf-8")).hexdigest()[:10]
+    key = f"fund:report:v1:{query}:{digest}"
+
+    async def factory() -> dict[str, Any]:
+        return await _fund_report(query, watch_set)
+
+    # 报告级缓存：即使 EDGAR 文档很慢，重复访问也能立即返回；
+    # 上游失败时沿用上一次完整结果，避免整页不可用。
+    return await cache.get(key, 1800, factory, persist=True)
+
+
+async def _fund_report(query: str, watch_set: set[str]) -> dict[str, Any]:
     # Nasdaq 档案与 EDGAR 身份互不依赖，并发取回能省下一整段往返
     profile, meta = await asyncio.gather(
         _profile(query), _safe(resolve_fund(query), "edgar identity", None)
@@ -941,17 +957,24 @@ async def fund_report(ticker: str, *, watch: list[str] | None = None) -> dict[st
     report: dict[str, Any] = {"holdings": [], "net_assets": None}
     prospectus: dict[str, Any] = {}
     if filings["nport"]:
-        report, prospectus = await asyncio.gather(
-            _nport_report(meta["cik"], filings["nport"], hint or ""),
-            _prospectus(meta["cik"], filings["prospectus"], query, hint or ""),
-            return_exceptions=True,
-        )
-        if isinstance(report, BaseException):
-            logger.warning("fund holdings unavailable for %s: %s", query, report)
-            report = {"holdings": [], "net_assets": None}
-        if isinstance(prospectus, BaseException):
-            logger.warning("fund prospectus unavailable for %s: %s", query, prospectus)
-            prospectus = {}
+        try:
+            report, prospectus = await asyncio.wait_for(
+                asyncio.gather(
+                    _nport_report(meta["cik"], filings["nport"], hint or ""),
+                    _prospectus(meta["cik"], filings["prospectus"], query, hint or ""),
+                    return_exceptions=True,
+                ),
+                timeout=20,
+            )
+            if isinstance(report, BaseException):
+                logger.warning("fund holdings unavailable for %s: %s", query, report)
+                report = {"holdings": [], "net_assets": None}
+            if isinstance(prospectus, BaseException):
+                logger.warning("fund prospectus unavailable for %s: %s", query, prospectus)
+                prospectus = {}
+        except asyncio.TimeoutError:
+            logger.warning("fund documents timed out for %s; rendering partial report", query)
+            report, prospectus = {"holdings": [], "net_assets": None}, {}
 
     holdings = report.get("holdings") or []
     if not holdings:
@@ -966,7 +989,6 @@ async def fund_report(ticker: str, *, watch: list[str] | None = None) -> dict[st
         names = await _safe(_ticker_names(), "ticker mapping", {})
         holdings = _map_holdings(holdings, names)
 
-    watch_set = {str(item).upper() for item in (watch or [])}
     overlap_by_symbol: dict[str, dict[str, Any]] = {}
     for item in holdings:
         symbol = item.get("symbol")
@@ -988,7 +1010,10 @@ async def fund_report(ticker: str, *, watch: list[str] | None = None) -> dict[st
     compounded = 1.0
     for value in returns:
         compounded *= 1 + value / 100
-    benchmark = await _safe(nasdaq.historical_etf("SPY", HISTORY_DAYS), "benchmark", [])
+    benchmark_payload = await _safe(
+        hub.daily_history("SPY", HISTORY_DAYS), "benchmark", {}
+    )
+    benchmark = (benchmark_payload or {}).get("bars") or []
     series, basis = _return_series(profile["bars"])
     bench_series, bench_basis = _return_series(benchmark)
     comparable = bool(series and bench_series) and basis == bench_basis

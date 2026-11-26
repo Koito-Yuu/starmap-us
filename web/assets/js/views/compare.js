@@ -98,7 +98,7 @@ export async function mount(root, params, ctx) {
     .filter(([, source]) => source === 'nasdaq')
     .map(([symbol]) => symbol);
   const sourceWarnings = fallbackSymbols.length
-    ? [`${fallbackSymbols.join('、')} 使用 Nasdaq 日线备用行情；指标按共同交易日计算。`]
+    ? [`${fallbackSymbols.join('、')} 使用备用公开日线；指标按共同交易日计算。`]
     : [];
 
   root.innerHTML = `

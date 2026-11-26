@@ -32,6 +32,7 @@ class JsonCache:
             else enabled
         )
         self._memory: dict[str, tuple[float, Any]] = {}
+        self._saved_at: dict[str, float] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._files: dict[str, Path] = {}
         self._refreshing: set[str] = set()
@@ -56,6 +57,22 @@ class JsonCache:
             return None
         _, value = self._read_disk(key)
         return value
+
+    def metadata(self, key: str, ttl: float) -> dict[str, Any]:
+        """Return lightweight cache state without changing cache behavior."""
+        fetched_at = self._saved_at.get(key)
+        entry = self._memory.get(key)
+        if fetched_at is None and entry:
+            fetched_at = entry[0] - ttl
+        if fetched_at is None and self.enabled:
+            fetched_at, _ = self._read_disk(key)
+            if fetched_at is not None:
+                self._saved_at[key] = fetched_at
+        return {
+            "fetched_at": fetched_at,
+            "stale": bool(fetched_at is not None and fetched_at + ttl <= time.time()),
+            "refreshing": key in self._refreshing,
+        }
 
     async def get(
         self,
@@ -87,6 +104,7 @@ class JsonCache:
                 saved_at, stale = await asyncio.to_thread(self._read_disk, key)
                 if saved_at is not None and saved_at + ttl > now and stale is not None:
                     self._memory[key] = (saved_at + ttl, stale)
+                    self._saved_at[key] = saved_at
                     return stale
 
             try:
@@ -97,7 +115,9 @@ class JsonCache:
                     return stale
                 raise
 
-            self._memory[key] = (time.time() + ttl, value)
+            written_at = time.time()
+            self._memory[key] = (written_at + ttl, value)
+            self._saved_at[key] = written_at
             if persist:
                 await asyncio.to_thread(self._write_disk, key, value)
             return value
@@ -131,6 +151,7 @@ class JsonCache:
             saved_at, stale = await asyncio.to_thread(self._read_disk, key)
         if stale is not None and saved_at is not None and now - saved_at <= max_stale:
             self._memory[key] = (saved_at + ttl, stale)
+            self._saved_at[key] = saved_at
             self._schedule_refresh(key, ttl, factory, persist)
             return stale
 
@@ -159,7 +180,9 @@ class JsonCache:
     ) -> None:
         try:
             value = await factory()
-            self._memory[key] = (time.time() + ttl, value)
+            written_at = time.time()
+            self._memory[key] = (written_at + ttl, value)
+            self._saved_at[key] = written_at
             if persist:
                 await asyncio.to_thread(self._write_disk, key, value)
         except Exception:

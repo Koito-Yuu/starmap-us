@@ -2,17 +2,18 @@ import { api } from './api.js';
 import { store } from './store.js';
 import * as ui from './ui.js';
 import * as charts from './charts.js';
-import { debounce, fmtDate, fmtPct, fmtPrice, nowET, todayCn } from './utils.js';
+import { debounce, fmtDate, nowET, todayCn } from './utils.js';
 import * as overview from './views/overview.js';
 import * as stock from './views/stock.js';
 import * as screener from './views/screener.js';
+import * as signals from './views/signals.js';
 import * as watchlist from './views/watchlist.js';
 import * as compare from './views/compare.js';
 import * as portfolio from './views/portfolio.js';
 import * as macro from './views/macro.js';
 import * as fund from './views/fund.js';
 
-const routes = { overview, stock, screener, watchlist, compare, portfolio, macro, fund };
+const routes = { overview, signals, stock, screener, watchlist, compare, portfolio, macro, fund };
 const root = document.getElementById('view-root');
 const pageTitle = document.getElementById('page-title');
 const pageEyebrow = document.getElementById('page-eyebrow');
@@ -38,7 +39,7 @@ function applyTheme(theme) {
     button.title = theme === 'dark' ? '切换为亮色模式' : '切换为暗色模式';
   }
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', theme === 'dark' ? '#0d1118' : '#f5f6f8');
+  if (meta) meta.setAttribute('content', theme === 'dark' ? '#05070b' : '#f5f6f8');
 }
 
 function parseRoute() {
@@ -102,6 +103,7 @@ async function renderRoute() {
   charts.disposeAll();
 
   const route = parseRoute();
+  document.documentElement.dataset.view = route.name;
   const view = routes[route.name];
   const controller = new AbortController();
   currentAbort = controller;
@@ -283,22 +285,7 @@ function setupClock() {
 }
 
 function setupSidebar() {
-  const panel = document.getElementById('watch-panel');
-  const list = document.getElementById('watch-list');
-  const empty = document.getElementById('watch-empty');
-  const countEl = document.getElementById('watch-count');
-  const form = document.getElementById('watch-add');
-  const input = document.getElementById('watch-input');
-  const addBtn = document.getElementById('watch-add-btn');
-  const compareBtn = document.getElementById('watch-compare');
-  const watchToggle = document.getElementById('watch-toggle');
   const collapseBtn = document.getElementById('sidebar-collapse');
-  if (!panel || !list) return;
-
-  const quotes = new Map();
-  let controller = null;
-  let dragSymbol = '';
-  const prefs = store.sidebar();
 
   const applyCollapsed = (collapsed, { animate = true } = {}) => {
     document.documentElement.dataset.sidebar = collapsed ? 'collapsed' : 'expanded';
@@ -307,241 +294,12 @@ function setupSidebar() {
     if (animate) setTimeout(() => charts.resizeAll(), 280);
   };
 
-  const applyWatchOpen = (open) => {
-    panel.classList.toggle('collapsed', !open);
-    watchToggle?.setAttribute('aria-expanded', String(open));
-  };
-
-  applyCollapsed(prefs.collapsed, { animate: false });
-  applyWatchOpen(prefs.watchOpen);
-
-  const activeSymbol = () => {
-    const route = parseRoute();
-    return route.name === 'stock' ? route.params.symbol : route.name === 'fund' ? route.params.ticker : '';
-  };
-
-  const syncActive = () => {
-    const symbol = activeSymbol();
-    list.querySelectorAll('.watch-row').forEach((row) => {
-      row.classList.toggle('active', row.dataset.symbol === symbol);
-    });
-  };
-
-  const paint = () => {
-    const symbols = store.watchlist();
-    if (countEl) countEl.textContent = String(symbols.length);
-    if (empty) empty.hidden = symbols.length > 0;
-    if (compareBtn) compareBtn.disabled = symbols.length < 2;
-    list.innerHTML = symbols
-      .map((symbol) => {
-        const quote = quotes.get(symbol);
-        const change = quote?.change_pct;
-        const hasChange = change !== null && change !== undefined && Number.isFinite(Number(change));
-        const tone = hasChange ? (Number(change) > 0 ? 'pos' : Number(change) < 0 ? 'neg' : 'flat') : 'flat';
-        const name = quote?.name && quote.name !== symbol ? quote.name : '';
-        return `<div class="watch-row" data-symbol="${ui.esc(symbol)}" role="listitem" tabindex="0" draggable="true" title="${ui.esc(symbol)}${name ? ` · ${ui.esc(name)}` : ''}">
-          <span class="watch-id">
-            <span class="watch-symbol">${ui.esc(symbol)}</span>
-            <span class="watch-name">${ui.esc(name || (store.settings().fundSymbols.includes(symbol) ? '基金档案' : '暂无行情'))}</span>
-          </span>
-          <span class="watch-quote">
-            <span class="watch-price">${quote ? fmtPrice(quote.price) : '—'}</span>
-            <span class="watch-chg ${tone}">${quote ? fmtPct(change) : '—'}</span>
-          </span>
-          <button class="watch-remove" type="button" data-remove="${ui.esc(symbol)}" title="移除自选" aria-label="移除 ${ui.esc(symbol)}">${ui.icon('x', 9)}</button>
-        </div>`;
-      })
-      .join('');
-    syncActive();
-  };
-
-  const load = async () => {
-    const symbols = store.watchlist();
-    if (!symbols.length) {
-      paint();
-      return;
-    }
-    controller?.abort();
-    controller = new AbortController();
-    try {
-      const payload = await api.get(
-        `/api/quotes?symbols=${encodeURIComponent(symbols.slice(0, 15).join(','))}`,
-        { signal: controller.signal, timeout: 25000 },
-      );
-      let changed = false;
-      (payload.items || []).forEach((item) => {
-        if (!item?.symbol) return;
-        quotes.set(item.symbol, item);
-        changed = true;
-      });
-      if (changed) paint();
-    } catch (error) {
-      if (error?.name === 'AbortError') return;
-      if (!list.querySelector('.watch-row')) {
-        list.innerHTML = '<div class="watch-error">行情暂不可用，稍后自动重试</div>';
-      }
-    }
-  };
-
-  const openAdd = (open) => {
-    if (!form) return;
-    form.hidden = !open;
-    addBtn?.classList.toggle('active', open);
-    if (open) {
-      input.value = '';
-      input.focus();
-    }
-  };
-
-  addBtn?.addEventListener('click', () => openAdd(form.hidden));
-  form?.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const code = String(input?.value || '').trim().toUpperCase();
-    if (!/^[A-Z][A-Z0-9.\-]{0,9}$/.test(code)) {
-      ui.toast('请输入有效的美股代码', 'warn');
-      return;
-    }
-    if (store.isWatched(code)) {
-      ui.toast(`${code} 已在自选中`, 'info');
-      input.select();
-      return;
-    }
-    if (store.watchlist().length >= 15) {
-      ui.toast('自选最多 15 只，请先移除部分标的', 'warn');
-      return;
-    }
-    const submit = form.querySelector('button[type="submit"]');
-    if (submit) submit.disabled = true;
-    try {
-      const payload = await api.get(`/api/quotes?symbols=${encodeURIComponent(code)}`, {
-        timeout: 20000,
-      });
-      const item = (payload.items || []).find((row) => row.symbol === code) || (payload.items || [])[0];
-      if (!item) throw new Error(`未找到代码 ${code} 的行情`);
-      quotes.set(item.symbol, item);
-      store.addWatch(item.symbol);
-      ui.toast(`已添加 ${item.symbol} 到自选`, 'success', 1800);
-      openAdd(false);
-    } catch (error) {
-      ui.toast(error?.message || '添加自选失败', 'error');
-    } finally {
-      if (submit) submit.disabled = false;
-    }
-  });
-  input?.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') openAdd(false);
-  });
-
-  list.addEventListener('click', (event) => {
-    const remove = event.target.closest('[data-remove]');
-    if (remove) {
-      event.stopPropagation();
-      const symbol = remove.dataset.remove;
-      store.removeWatch(symbol);
-      ui.toast(`已从自选移除 ${symbol}`, 'info', 1600);
-      return;
-    }
-    const row = event.target.closest('.watch-row');
-    if (row?.dataset.symbol) go(row.dataset.symbol);
-  });
-
-  list.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter' && event.key !== ' ') return;
-    const row = event.target.closest('.watch-row');
-    if (!row || event.target !== row) return;
-    event.preventDefault();
-    go(row.dataset.symbol);
-  });
-
-  list.addEventListener('dragstart', (event) => {
-    const row = event.target.closest('.watch-row');
-    if (!row) return;
-    dragSymbol = row.dataset.symbol;
-    row.classList.add('dragging');
-    event.dataTransfer.effectAllowed = 'move';
-    try {
-      event.dataTransfer.setData('text/plain', dragSymbol);
-    } catch {
-      /* older browsers may restrict the data store */
-    }
-  });
-
-  const clearDrag = () => {
-    dragSymbol = '';
-    list.querySelectorAll('.watch-row').forEach((row) => row.classList.remove('dragging', 'drop-target'));
-  };
-  list.addEventListener('dragend', clearDrag);
-  list.addEventListener('dragover', (event) => {
-    if (!dragSymbol) return;
-    event.preventDefault();
-    const row = event.target.closest('.watch-row');
-    list.querySelectorAll('.watch-row').forEach((item) => {
-      item.classList.toggle('drop-target', item === row && item.dataset.symbol !== dragSymbol);
-    });
-  });
-  list.addEventListener('dragleave', (event) => {
-    if (!list.contains(event.relatedTarget)) {
-      list.querySelectorAll('.drop-target').forEach((row) => row.classList.remove('drop-target'));
-    }
-  });
-  list.addEventListener('drop', (event) => {
-    if (!dragSymbol) return;
-    event.preventDefault();
-    const row = event.target.closest('.watch-row');
-    if (!row || row.dataset.symbol === dragSymbol) {
-      clearDrag();
-      return;
-    }
-    const symbols = store.watchlist();
-    const from = symbols.indexOf(dragSymbol);
-    const to = symbols.indexOf(row.dataset.symbol);
-    if (from >= 0 && to >= 0) {
-      symbols.splice(from, 1);
-      symbols.splice(to, 0, dragSymbol);
-      store.setWatchlist(symbols);
-    }
-    clearDrag();
-  });
-
-  compareBtn?.addEventListener('click', () => {
-    const symbols = store.watchlist().slice(0, 6);
-    if (symbols.length < 2) {
-      ui.toast('至少添加 2 只自选才能对比', 'warn');
-      return;
-    }
-    go(`#/compare?symbols=${encodeURIComponent(symbols.join(','))}`);
-  });
-
-  watchToggle?.addEventListener('click', () => {
-    const open = panel.classList.contains('collapsed');
-    applyWatchOpen(open);
-    store.setSidebarPref('watchOpen', open);
-  });
-
+  applyCollapsed(store.sidebar().collapsed, { animate: false });
   collapseBtn?.addEventListener('click', () => {
     const collapsed = document.documentElement.dataset.sidebar !== 'collapsed';
     applyCollapsed(collapsed);
     store.setSidebarPref('collapsed', collapsed);
   });
-
-  window.addEventListener('starmap:store', (event) => {
-    if (event.detail?.type !== 'watchlist') return;
-    paint();
-    load();
-  });
-
-  window.addEventListener('hashchange', syncActive);
-
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) load();
-  });
-
-  setInterval(() => {
-    if (!document.hidden) load();
-  }, 60000);
-
-  paint();
-  load();
 }
 
 function setupControls() {

@@ -13,7 +13,7 @@ export function viewHead({ eyebrow = '', title = '', sub = '', actions = '' }) {
     </div>`;
 }
 
-export function asOfBadge(value, label = '数据时间') {
+export function asOfBadge(value, label = '数据截至') {
   return `<span class="as-of"><span class="dot"></span>${esc(label)} ${esc(fmtAsOf(value))}</span>`;
 }
 

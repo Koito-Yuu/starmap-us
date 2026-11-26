@@ -765,6 +765,34 @@ async def cashflow(symbol: str) -> dict[str, Any]:
     return {"items": items, "source": "sec_edgar"}
 
 
+async def latest_fcf(symbol: str) -> dict[str, Any] | None:
+    """Lightweight latest annual free cash flow for index aggregation."""
+    symbol = (symbol or "").strip().upper()
+    if not symbol:
+        return None
+
+    async def factory() -> dict[str, Any] | None:
+        cik = await sec.cik_for(symbol)
+        if not cik:
+            return None
+        facts = await _companyfacts(cik)
+        rows = _build_rows(facts, quarterly=False)
+        if not rows:
+            return None
+        latest = rows[-1]
+        if latest.get("fcf") is None:
+            return None
+        return {
+            "symbol": symbol,
+            "date": latest.get("date"),
+            "fcf": latest.get("fcf"),
+            "ocf": latest.get("ocf"),
+            "capex": latest.get("capex"),
+        }
+
+    return await cache.get(f"latest-fcf:v1:{symbol}", 24 * 3600, factory)
+
+
 _WS_RE = re.compile(r"[\s\u00a0\u200b\u200c\u200d\ufeff]+")
 _PAGE_HEADER_RE = re.compile(
     r"\b[A-Z][A-Za-z0-9&'.,\- ]{0,60}\|\s*20\d{2}\s+Form\s+10-[KQ](?:/A)?\s*\|\s*\d+\s*",

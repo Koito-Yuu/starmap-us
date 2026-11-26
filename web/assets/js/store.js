@@ -80,6 +80,7 @@ export const store = {
         macd: false,
         rsi: false,
         levels: false,
+        fib: false,
         channel: 'none',
         trend: 'none',
         study: 'none',
@@ -88,7 +89,9 @@ export const store = {
     }
     return {
       scheme: value.scheme === 'cn' ? 'cn' : 'us',
-      theme: value.theme === 'dark' ? 'dark' : 'light',
+      theme: value.themeUserSet
+        ? value.theme === 'light' ? 'light' : 'dark'
+        : 'dark',
       chart,
       sidebar: value.sidebar && typeof value.sidebar === 'object' ? value.sidebar : {},
       fundSymbols: Array.isArray(value.fundSymbols) ? value.fundSymbols : [],
@@ -97,10 +100,7 @@ export const store = {
 
   sidebar() {
     const value = this.settings().sidebar || {};
-    return {
-      collapsed: value.collapsed === true,
-      watchOpen: value.watchOpen !== false,
-    };
+    return { collapsed: value.collapsed === true };
   },
 
   setSidebarPref(key, value) {
@@ -119,6 +119,7 @@ export const store = {
       rsi: chart.rsi === true,
       log: chart.log === true,
       levels: chart.levels === true,
+      fib: chart.fib === true,
       channel: ['none', 'bb', 'kc', 'donchian', 'regression', 'vwap', 'adaptive'].includes(chart.channel) ? chart.channel : 'none',
       trend: ['none', 'supertrend', 'kama'].includes(chart.trend) ? chart.trend : 'none',
       study: ['none', 'adx', 'stochastic', 'cmf', 'obv', 'atr', 'squeeze'].includes(chart.study) ? chart.study : 'none',
@@ -170,7 +171,7 @@ export const store = {
 
   setTheme(theme) {
     const next = theme === 'dark' ? 'dark' : 'light';
-    writeJSON(SETTINGS_KEY, { ...this.settings(), theme: next });
+    writeJSON(SETTINGS_KEY, { ...this.settings(), theme: next, themeUserSet: true });
     emit('theme');
     return next;
   },
