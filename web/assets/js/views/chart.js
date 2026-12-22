@@ -11,7 +11,7 @@ const units = { D: '日', W: '周', M: '月' };
 const types = { candle: ['candles', 'K 线'], line: ['trendUp', '折线'], area: ['area', '面积'] };
 const tools = { cursor: ['crosshair', '十字光标'], trend: ['draw', '趋势线'], level: ['level', '水平线'], measure: ['ruler', '测量涨跌幅'] };
 const hint = { trend: '选择趋势线的起点和终点', level: '点选价位添加水平线', measure: '选择两个点测量涨跌幅' };
-const windows = { 5: '--series-6', 20: '--accent', 60: '--gold', 200: '--violet' };
+const windows = { 5: '--plot-teal', 20: '--plot-gold', 60: '--plot-pink', 200: '--plot-purple' };
 const spans = [[1, '1月'], [3, '3月'], [6, '6月'], [12, '1年'], [36, '3年'], [0, '全部']];
 const preferenceKey = 'starmap.chart-room.v1';
 
@@ -58,20 +58,20 @@ function marks(lines, dates, color, last) {
 }
 
 function priceGuides(row, type, lines, dates) {
-  const ink = type === 'candle' ? row.c >= row.o ? '--chart-up' : '--chart-down' : '--accent';
+  const ink = type === 'candle' ? row.c >= row.o ? '--chart-up' : '--chart-down' : '--plot-blue';
   return marks(lines, dates, cssVar(ink), row.c);
 }
 
 function options(bars, settings, averages, dates, lines, zoom, compact, viewport) {
   const up = cssVar('--chart-up'), down = cssVar('--chart-down');
-  const accent = cssVar('--accent'), neutral = cssVar('--text-mute'), grid = cssVar('--chart-grid');
+  const accent = cssVar('--plot-blue'), neutral = cssVar('--text-mute'), grid = cssVar('--chart-grid');
   const candle = settings.type === 'candle';
   const volume = settings.volume && bars.some((bar) => isNum(bar.v));
   const plots = volume ? [0, 1] : [0];
   const guides = priceGuides(bars[viewport.end], settings.type, lines, dates);
   const axis = { axisLine: { show: false }, axisTick: { show: false } };
   const cross = { color: cssVar('--chart-pointer'), type: 'dashed' };
-  const labels = { color: neutral, fontSize: compact ? 10.5 : 12, hideOverlap: true, fontFamily: 'Inter' };
+  const labels = { color: neutral, hideOverlap: true };
   const yPointer = { label: { formatter: ({ value }) => fmtPrice(value) } };
   // Leave clear space for the last-price badge when a tick falls behind it.
   let tolerance = 0;
@@ -93,7 +93,7 @@ function options(bars, settings, averages, dates, lines, zoom, compact, viewport
     type: 'line', data: bars.map((r) => r.c), showSymbol: false, lineStyle: { color: accent, width: 2 },
     itemStyle: { color: accent }, areaStyle: settings.type === 'area' ? {
       color: new window.echarts.graphic.LinearGradient(0, 0, 0, 1, [
-        { offset: 0, color: hexToRgba(accent, .32) }, { offset: 1, color: hexToRgba(accent, .015) },
+        { offset: 0, color: hexToRgba(accent, .2) }, { offset: 1, color: hexToRgba(accent, .015) },
       ]),
     } : undefined,
   };

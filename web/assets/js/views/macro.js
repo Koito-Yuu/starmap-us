@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import * as ui from '../ui.js';
 import * as charts from '../charts.js';
-import { $, esc, fmtDate, fmtNum, safeUrl } from '../utils.js';
+import { $, esc, fmtDate, fmtNum, fmtSigned as signed, safeUrl } from '../utils.js';
 import { asOfBadge, bindSections, briefLink, viewHead } from './common.js';
 
 export const meta = {
@@ -35,11 +35,6 @@ function hasCurvePoints(points) {
   return Array.isArray(points) && points.some((point) => isValue(point?.value));
 }
 
-function signed(value, digits = 2, suffix = '') {
-  if (!isValue(value)) return '—';
-  return `${Number(value) > 0 ? '+' : ''}${fmtNum(value, digits)}${suffix}`;
-}
-
 function externalLink(url, label, className = '') {
   const safe = safeUrl(url);
   if (!safe) return '';
@@ -52,8 +47,8 @@ function rangeSwitch(zone, active) {
     .join('')}</div>`;
 }
 
-function sectionHead(title, sub, zone, active) {
-  return `<div class="signal-section macro-section-head"><div><h2>${esc(title)}</h2><span>${esc(sub)}</span></div>${rangeSwitch(zone, active)}</div>`;
+function sectionHead(sub, zone, active) {
+  return `<div class="research-toolbar"><p><strong>观察区间</strong><span>${esc(sub)}</span></p>${rangeSwitch(zone, active)}</div>`;
 }
 
 function panel({ title, sub = '', body = '', actions = '', className = '' }) {
@@ -77,10 +72,10 @@ function macroCard(config, card, data) {
     const annualized = data.inflation?.core_pce_3m_annualized;
     const annualizedDate = data.inflation?.as_of?.core_pce_3m_annualized;
     detail = `3 个月年化 ${fmtNum(annualized, 2)}% · 观测 ${fmtDate(annualizedDate)}`;
-    deltaSuffix = 'pp';
+    deltaSuffix = ' pp';
   } else if (config.id === 'UNRATE') {
-    detail = `官方 Sahm ${fmtNum(current.sahm, 2)}pp · 观测 ${fmtDate(current.sahm_as_of)}`;
-    deltaSuffix = 'pp';
+    detail = `官方 Sahm ${fmtNum(current.sahm, 2)} pp · 观测 ${fmtDate(current.sahm_as_of)}`;
+    deltaSuffix = ' pp';
   } else if (config.id === 'DFEDTARU') {
     const lower = current.target_lower ?? data.policy?.target_lower;
     const upper = current.target_upper ?? data.policy?.target_upper;
@@ -88,20 +83,19 @@ function macroCard(config, card, data) {
     value = isValue(lower) && isValue(upper) ? `${fmtNum(lower, 2)}%–${fmtNum(upper, 2)}%` : '—';
     unit = '';
     detail = `EFFR ${fmtNum(effective, 2)}% · 观测 ${fmtDate(current.effective_as_of ?? data.policy?.series_as_of?.effective)}`;
-    deltaSuffix = 'pp';
+    deltaSuffix = ' pp';
   } else if (config.id === 'DFII10') {
     detail = '10 年期通胀保值国债实际收益率';
-    deltaSuffix = 'pp';
+    deltaSuffix = ' pp';
   } else if (config.id === 'NFCI') {
     detail = '0 为长期均值；变化按四个周度观测计算';
   }
   const delta = signed(current.delta, digits, deltaSuffix);
   const deltaLabel = config.id === 'DFEDTARU' ? `中值${current.delta_label || '较上期'}` : current.delta_label || '较上期';
-  return `<button type="button" class="macro-card" title="${esc(detail)}" data-macro-card="${esc(config.id)}" aria-expanded="false" aria-controls="macro-card-drawer">
+  return `<button type="button" class="macro-card" title="${esc(config.frequency)} · ${esc(detail)}" data-macro-card="${esc(config.id)}" aria-expanded="false" aria-controls="macro-card-drawer">
     <span class="mc-chevron" aria-hidden="true"></span>
-    <span class="mc-top"><span class="mc-label">${esc(config.label)}</span><span class="mc-frequency">${esc(config.frequency)}</span></span>
+    <span class="mc-top">${esc(config.label)}</span>
     <span class="mc-value">${esc(value)}${unit ? `<small>${esc(unit)}</small>` : ''}</span>
-    <span class="mc-detail">${esc(detail)}</span>
     <span class="mc-foot"><span>${esc(deltaLabel)} <b>${esc(delta)}</b></span><span data-card-obs="${esc(config.id)}">观测 ${esc(fmtDate(current.as_of))}</span></span>
   </button>`;
 }
@@ -110,11 +104,13 @@ function recessionWatch(rows) {
   const allowed = ['sahm', 'cfnai_3m', 'curve_10y3m'];
   const list = allowed.map((id) => (rows || []).find((item) => item.id === id)).filter(Boolean);
   if (!list.length) return ui.emptyState('衰退观察证据暂不可用', 'Sahm、CFNAIMA3 与 10Y−3M 利差均未返回有效观测。');
-  return `<div class="macro-watch-list">${list.map((item) => `<article class="macro-watch-row">
-    <h3>${esc(item.label)}</h3>
-    <p>${esc(item.detail || '当前观测暂不可用。')}</p>
-    <p>${esc(item.threshold_note || '仅作为独立证据，不构成确定预测。')}</p>
-    <div class="macro-watch-date"><span>各自观测期</span><b>${esc(fmtDate(item.as_of))}</b></div>
+  return `<div class="macro-watch-list">${list.map((item) => `<article class="macro-watch-row" title="${esc(item.detail)} ${esc(item.threshold_note)}">
+    <header><h3>${esc(item.label)}</h3><time>${esc(fmtDate(item.as_of))}</time></header>
+    <div class="macro-reading">
+      <strong>${fmtNum(item.value)}${item.id !== 'cfnai_3m' && isValue(item.value) ? '<small> pp</small>' : ''}</strong>
+      <div class="macro-spark" data-watch="${esc(item.id)}" aria-hidden="true"></div>
+    </div>
+    <p>${esc(item.threshold_note?.split('；')[0] || item.detail || '当前观测暂不可用。')}</p>
   </article>`).join('')}</div>`;
 }
 
@@ -323,14 +319,13 @@ export async function mount(root, params, ctx) {
   ]);
   const inflationModeSwitch = `<div class="macro-mode" role="group" aria-label="通胀口径"><button type="button" data-inflation-mode="yoy" class="active" aria-pressed="true">同比</button><button type="button" data-inflation-mode="annualized" aria-pressed="false">3 个月年化</button></div>`;
 
-  root.innerHTML = `<section class="view macro-view">
+  root.innerHTML = `<section class="view research-page macro-view">
     ${viewHead({
       eyebrow: meta.eyebrow,
       title: '美国宏观研究',
-      sub: '跟踪增长、通胀与政策路径，选择指标查看历史和计算口径。',
       actions: `${asOfBadge(data.as_of, '观测期截至')}${cacheState ? `<span class="macro-cache-state">${esc(cacheState)}</span>` : ''}${briefLink}`,
     })}
-    <div class="macro-cards">${CARD_CONFIG.map((config) => macroCard(config, sourceCards.get(config.id), data)).join('')}</div>
+    <div class="research-strip macro-cards" role="group" aria-label="主要宏观指标">${CARD_CONFIG.map((config) => macroCard(config, sourceCards.get(config.id), data)).join('')}</div>
     <div class="macro-card-drawer" id="macro-card-drawer" data-card-drawer hidden></div>
 
     <div class="section-holder">
@@ -341,47 +336,54 @@ export async function mount(root, params, ctx) {
         <div class="panel-head"><div class="panel-title">经济周期象限 <span class="sub">CFNAI 3M × 核心 CPI 同比 · 近 36 个月</span></div></div>
         <div class="panel-body">
           ${(cycle.trail || []).length
-            ? `<div class="macro-cycle-grid"><div class="chart macro-chart macro-chart--cycle" data-chart="cycle"></div><aside class="macro-cycle-side"><span class="macro-kicker">当前环境</span><strong>${esc(cycle.label || '—')}</strong><p>${esc(cycle.detail || '')}</p><dl><div><dt>增长动能</dt><dd>${isValue(cycle.current?.x) ? signed(cycle.current.x, 2) : '—'}</dd></div><div><dt>核心通胀</dt><dd>${isValue(cycle.current?.y) ? `${fmtNum(cycle.current.y, 2)}%` : '—'}</dd></div><div><dt>观测期</dt><dd>${esc(cycle.current?.date || '—')}</dd></div></dl></aside></div>`
+            ? `<dl class="cycle-readings">
+                <div><dt>当前环境</dt><dd>${esc(cycle.label || '—')}</dd></div>
+                <div><dt>增长动能</dt><dd>${signed(cycle.current?.x, 2)}</dd></div>
+                <div><dt>核心 CPI 同比</dt><dd>${isValue(cycle.current?.y) ? `${fmtNum(cycle.current.y, 2)}%` : '—'}</dd></div>
+                <div><dt>观测期</dt><dd>${esc(cycle.current?.date || '—')}</dd></div>
+              </dl>
+              ${chartDiv('cycle', 'macro-chart--cycle')}
+              <p class="macro-panel-note">增长以 ${fmtNum(cycle.thresholds?.growth ?? 0, 0)} 为趋势中性值，通胀参考线为 ${fmtNum(cycle.thresholds?.inflation ?? 2, 0)}%。轨迹描述历史环境，不预测未来周期。</p>`
             : ui.emptyState('暂无周期轨迹', 'CFNAI 3M 与核心 CPI 同比缺少共同月份。')}
         </div>
       </section>
-      ${panel({ title: '衰退观察：三项独立证据', sub: '各自保留观测期；不合成概率，不累计倒挂天数', className: 'macro-watch-panel', body: recessionWatch(data.recession_watch) })}
+      ${panel({ title: '衰退观察', sub: '近 2 年走势 · 三项指标独立观察，不合成概率', className: 'macro-watch-panel', body: recessionWatch(data.recession_watch) })}
     </div>
 
     </div>
     <div data-section="growth" data-label="增长与就业">
-    ${sectionHead('增长与就业', '本区独立时间窗口；10 年视图保留疫情期完整返回历史', 'growth', state.ranges.growth)}
+    ${sectionHead('按最新观测期回溯，保留各指标发布频率', 'growth', state.ranges.growth)}
     <div class="macro-grid">
-      ${panel({ title: 'CFNAIMA3', sub: '三个月移动平均 · 0 与 −0.70 为历史观察参考', body: chartDiv('cfnai') })}
-      ${panel({ title: '实际 GDP', sub: 'A191RL1Q225SBEA · 季度环比折年率', body: chartDiv('gdp') })}
+      ${panel({ title: '全国活动指数', sub: 'CFNAIMA3 · 3 个月移动平均', body: chartDiv('cfnai') })}
+      ${panel({ title: '实际 GDP', sub: '季度环比折年率 · A191RL1Q225SBEA', body: chartDiv('gdp') })}
       ${panel({ title: '新屋许可', sub: 'PERMIT 水平与三个月均值 · 千套 SAAR', body: chartDiv('permits') })}
-      ${panel({ title: '失业率与 Sahm 规则', sub: '上下小倍数图 · % 与百分点不共轴', body: chartDiv('labor-levels', 'macro-chart--multiples') })}
+      ${panel({ title: '失业率与 Sahm 规则', sub: '失业率（%）与官方 Sahm 指标（百分点）', body: chartDiv('labor-levels', 'macro-chart--multiples') })}
       ${panel({ title: '非农就业流量', sub: '月度增量柱与三个月均值线 · 千人', body: chartDiv('payroll') })}
       ${panel({ title: '初请失业金', sub: 'ICSA 四周均值 · 独立周频视图 · 千人', body: chartDiv('claims') })}
     </div>
     </div>
     <div data-section="inflation" data-label="通胀与利率">
-    ${sectionHead('通胀与利率', '历史序列共享本区窗口；收益率曲线固定为当前与一年前截面', 'inflation', state.ranges.inflation)}
+    ${sectionHead('收益率曲线固定对比当前与一年前', 'inflation', state.ranges.inflation)}
     <div class="macro-grid">
       ${panel({ title: '收益率曲线', sub: `当前 ${fmtDate(curve.as_of)} · 一年前 ${fmtDate(curve.one_year_ago_as_of)} · 缺失期限不补线`, body: chartDiv('curve') })}
-      ${panel({ title: '通胀趋势', sub: 'CPI / 核心 CPI / 核心 PCE · 同一面板独立切换口径', actions: inflationModeSwitch, body: chartDiv('inflation') })}
+      ${panel({ title: '通胀趋势', sub: 'CPI / 核心 CPI / 核心 PCE', actions: inflationModeSwitch, body: chartDiv('inflation') })}
       ${panel({ title: '期限利差', sub: '10Y−3M 与 10Y−2Y · 共同交易日差值', body: chartDiv('spreads') })}
       ${panel({ title: '10Y 利率分解', sub: '名义 / 实际 / 盈亏平衡；5y5y 虚线为不同期限的远期预期', body: chartDiv('real-rates') })}
     </div>
 
     </div>
     <div data-section="policy" data-label="政策与流动性">
-    ${sectionHead('政策与流动性', '政策走廊与流动性共享本区窗口；FOMC 日历不联动', 'policy', state.ranges.policy)}
+    ${sectionHead('适用于政策走廊与流动性指标', 'policy', state.ranges.policy)}
     <div class="macro-grid">
       ${panel({ title: '政策走廊', sub: '目标上下限 / EFFR / SOFR · IORB 单列数值', body: `${policyStats}${chartDiv('corridor')}` })}
-      ${panel({ title: '净流动性与银行准备金', sub: '上下小倍数图 · 十亿美元（B） · 各自独立纵轴', body: `${liquiditySummary(liquidity)}${chartDiv('liquidity', 'macro-chart--multiples')}<p class="macro-panel-note">净流动性是自定义周频代理、非官方指标，也不是银行准备金本身；准备金仅作独立核对。仅使用共同周三的精确 RRP 观测，不前向填充。</p>` })}
+      ${panel({ title: '净流动性与银行准备金', sub: '十亿美元 · 独立纵轴', body: `${liquiditySummary(liquidity)}${chartDiv('liquidity', 'macro-chart--multiples')}<p class="macro-panel-note">净流动性是自定义周频代理、非官方指标，也不是银行准备金本身；准备金仅作独立核对。仅使用共同周三的精确 RRP 观测，不前向填充。</p>` })}
     </div>
     ${fomcSection(data)}
 
     </div>
     <div data-section="china" data-label="对 A 股传导">
-    <div class="signal-section macro-section-head">
-      <div><h2>利率周期传导</h2><span>美联储目标利率中点 × A 股主要指数 · 阶段由利率变动方向自动划分</span></div>
+    <div class="research-toolbar">
+      <p><strong>观察区间</strong><span>按美联储目标利率变动方向划分阶段</span></p>
       <div class="macro-range" data-china-range role="group" aria-label="利率周期传导时间范围">
         <button type="button" data-years="all" class="active" aria-pressed="true">全部</button>
         <button type="button" data-years="10y" aria-pressed="false">近 10 年</button>
@@ -397,9 +399,9 @@ export async function mount(root, params, ctx) {
 
     </div>
     <div data-section="credit" data-label="金融条件">
-    ${sectionHead('金融条件', 'NFCI 使用本区独立窗口与原始发布值', 'credit', state.ranges.credit)}
+    ${sectionHead('NFCI 原始发布值', 'credit', state.ranges.credit)}
     <div class="macro-grid">
-      ${panel({ title: 'NFCI 金融条件指数', sub: `零轴为长期均值 · 4 周变化 ${signed(credit.nfci_change_4w, 2)} · 无伪官方阈值`, body: chartDiv('nfci') })}
+      ${panel({ title: 'NFCI 金融条件指数', sub: `零轴为长期均值 · 4 周变化 ${signed(credit.nfci_change_4w, 2)}`, body: chartDiv('nfci') })}
       ${panel({ title: '市场信用研究', sub: '比较不同评级的期权调整利差', className: 'macro-research-panel', body: '<p>结合投资级债、高收益债和 CCC 与 BB 利差，核对信用收紧是否集中于较低评级。</p><a class="btn small ghost" href="#/liquidity">查看信用分层</a>' })}
     </div>
     </div></div>
@@ -444,7 +446,7 @@ export async function mount(root, params, ctx) {
     const sahm = select(labor.sahm);
     paintChart('labor-levels', hasPoints(unrate) || hasPoints(sahm), '暂无失业率与 Sahm 数据', 'UNRATE 与 SAHMREALTIME 在当前窗口均不可用。', (el) => charts.macroSmallMultiples(el, [
       { name: '失业率（%）', points: unrate, unit: '%', digits: 1 },
-      { name: 'SAHMREALTIME · 官方 Sahm（百分点）', points: sahm, unit: 'pp', digits: 2, references: [{ value: 0.5, label: '0.50pp · 官方规则参考' }] },
+      { name: 'SAHMREALTIME · 官方 Sahm（百分点）', points: sahm, unit: ' pp', digits: 2, references: [{ value: 0.5, label: '0.50 pp · 官方规则参考' }] },
     ]));
     const payroll = select(labor.payroll_change);
     const payrollAverage = select(labor.payroll_3m_avg);
@@ -466,24 +468,19 @@ export async function mount(root, params, ctx) {
   function transmissionStats(payload) {
     const stats = payload?.stats || {};
     const indexes = payload?.indexes || [];
-    const rows = [
-      ['加息月平均', stats.hike_monthly],
-      ['降息月平均', stats.cut_monthly],
-      ['变动决议后 20 日', stats.post_decision_20d],
+    const columns = [
+      ['加息月均', stats.hike_monthly],
+      ['降息月均', stats.cut_monthly],
+      ['决议后 20 日', stats.post_decision_20d],
     ];
-    return `<div class="transmission-stats">${rows
-      .map(
-        ([label, values]) => `<div class="transmission-stat">
-          <span>${esc(label)}</span>
-          ${indexes
-            .map(
-              (item) => `<div><em>${esc(item.label)}</em><b>${isValue(values?.[item.id]) ? `${signed(values[item.id], 1)}%` : '—'}</b></div>`,
-            )
-            .join('')}
-        </div>`,
-      )
-      .join('')}</div>
-      <p class="transmission-sample">决议后 20 日为 ${fmtNum(stats.post_decision_samples?.sh, 0)} 次政策利率变动后的算术平均；均值受极端行情影响，仅作事实统计。</p>`;
+    return `<div class="transmission-scroll">
+      <table class="transmission-stats" aria-label="政策利率变动与 A 股平均涨跌幅">
+        <thead><tr><th scope="col">指数</th>${columns.map(([label]) => `<th scope="col">${label}</th>`).join('')}</tr></thead>
+        <tbody>${indexes.map((item) => `<tr><th scope="row">${esc(item.label)}</th>
+          ${columns.map(([, values]) => `<td>${signed(values?.[item.id], 1, '%')}</td>`).join('')}</tr>`).join('')}
+        </tbody>
+      </table></div>
+      <p class="transmission-sample">决议后 20 日为 ${fmtNum(stats.post_decision_samples?.sh, 0)} 次政策利率变动后的平均涨跌幅，极端行情可能影响均值。</p>`;
   }
 
   function transmissionBody(payload) {
@@ -541,6 +538,17 @@ export async function mount(root, params, ctx) {
   });
 
   function renderCycle() {
+    const histories = {
+      sahm: series.labor?.sahm,
+      cfnai_3m: series.growth?.cfnai_3m,
+      curve_10y3m: series.curve_spreads?.t10y3m,
+    };
+    for (const [key, points] of Object.entries(histories)) {
+      const el = $(`[data-watch="${key}"]`, root);
+      if (!el || !hasPoints(points)) continue;
+      const select = windowSelector([points], 2);
+      charts.sparkline(el, select(points).map((point) => point.v), null);
+    }
     const item = data.cycle || {};
     paintChart('cycle', (item.trail || []).length > 0, '暂无周期轨迹', 'CFNAI 3M 与核心 CPI 同比缺少共同月份。', (el) => charts.macroQuadrant(el, { trail: item.trail, current: item.current, thresholds: item.thresholds || {} }));
   }
@@ -578,14 +586,14 @@ export async function mount(root, params, ctx) {
       { name: '10Y−2Y', points: select(spreads.t10y2y) },
     ];
     paintChart('spreads', spreadGroups.some((group) => hasPoints(group.points)), '暂无期限利差数据', '10Y−3M 与 10Y−2Y 的共同交易日序列在当前窗口均不可用。', (el) => charts.macroMultiLine(el, spreadGroups, {
-      unit: 'pp', digits: 2, references: [{ value: 0, label: '0 · 利差零轴' }],
+      unit: ' pp', digits: 2, references: [{ value: 0, label: '0 · 利差零轴' }],
     }));
     const rates = series.rates || {};
     const rateGroups = [
-      { name: '10Y 名义收益率', points: select(rates.nominal10) },
-      { name: '10Y 实际收益率', points: select(rates.real10) },
-      { name: '10Y 盈亏平衡', points: select(rates.breakeven) },
-      { name: '5y5y 远期通胀（不同期限）', points: select(rates.forward5y5y), dashed: true },
+      { name: '10Y 名义收益率', shortName: '名义', points: select(rates.nominal10) },
+      { name: '10Y 实际收益率', shortName: '实际', points: select(rates.real10) },
+      { name: '10Y 盈亏平衡', shortName: '盈亏平衡', points: select(rates.breakeven) },
+      { name: '5y5y 远期通胀', shortName: '5y5y 远期', points: select(rates.forward5y5y), dashed: true },
     ];
     paintChart('real-rates', rateGroups.some((group) => hasPoints(group.points)), '暂无利率分解数据', '10Y 名义、实际、盈亏平衡与 5y5y 序列在当前窗口均不可用。', (el) => charts.macroMultiLine(el, rateGroups, { unit: '%', digits: 2 }));
   }
@@ -708,7 +716,7 @@ export async function mount(root, params, ctx) {
   };
   const detailStat = (label, value, sub = '') => ({ label, value, sub });
   const pct = (value, digits = 2) => (isValue(value) ? `${fmtNum(value, digits)}%` : '—');
-  const pp = (value, digits = 2) => (isValue(value) ? `${signed(value, digits)}pp` : '—');
+  const pp = (value, digits = 2) => (isValue(value) ? `${signed(value, digits)} pp` : '—');
 
   function cardDetail(id) {
     const infl = data.inflation || {};
@@ -778,11 +786,11 @@ export async function mount(root, params, ctx) {
         groups: [{ name: 'UNRATE', points }],
         stats: [
           detailStat('最新失业率', pct(latest?.v, 1), latest ? `观测 ${fmtDate(latest.d)}` : ''),
-          detailStat('官方 Sahm', sahm ? `${fmtNum(sahm.v, 2)}pp` : '—', sahm ? `观测 ${fmtDate(sahm.d)}` : ''),
+          detailStat('官方 Sahm', sahm ? `${fmtNum(sahm.v, 2)} pp` : '—', sahm ? `观测 ${fmtDate(sahm.d)}` : ''),
           detailStat('3 个月变化', pp(changeOver(points, 3)), '相对三个月前'),
           detailStat('12 个月变化', pp(changeOver(points, 12)), '相对一年前'),
         ],
-        note: 'Sahm 规则使用官方 SAHMREALTIME，不由失业率近似重算；0.50pp 为官方规则参考。',
+        note: 'Sahm 规则使用官方 SAHMREALTIME，不由失业率近似重算；0.50 pp 为官方规则参考。',
       };
     }
 
@@ -854,9 +862,10 @@ export async function mount(root, params, ctx) {
     const spec = cardDetail(id);
     if (!spec) return;
     const groups = (spec.groups || []).filter((group) => hasPoints(group.points));
+    charts.clear($('[data-detail-chart]', cardDrawer));
     cardDrawer.innerHTML = `
       <div class="macro-card-drawer-head">
-        <div><span class="macro-kicker">指标详情</span><h3>${esc(spec.title)}</h3><p>${esc(spec.sub)}</p></div>
+        <div><h3>${esc(spec.title)}</h3><p>${esc(spec.sub)}</p></div>
         <button class="btn small ghost" type="button" data-drawer-close>收起</button>
       </div>
       <div class="macro-detail-grid">
@@ -865,7 +874,6 @@ export async function mount(root, params, ctx) {
       </div>
       <p class="macro-detail-note">${esc(spec.note || '')}</p>`;
     const chartEl = $('[data-detail-chart]', cardDrawer);
-    charts.clear(chartEl);
     if (!groups.length) {
       chartEl.innerHTML = ui.emptyState('暂无序列', '该指标在当前概览窗口没有可用观测。');
       return;
@@ -894,6 +902,7 @@ export async function mount(root, params, ctx) {
       card.setAttribute('aria-expanded', String(active));
     });
     if (!id) {
+      charts.clear($('[data-detail-chart]', cardDrawer));
       cardDrawer.hidden = true;
       cardDrawer.innerHTML = '';
       return;

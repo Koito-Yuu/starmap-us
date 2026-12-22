@@ -1,5 +1,6 @@
 @font-face {
   font-family: Inter;
+  font-feature-settings: "tnum" 1, "lnum" 1;
   font-style: normal;
   font-weight: 100 900;
   font-display: swap;
@@ -16,8 +17,13 @@
 }
 
 :root {
-  --sans: -apple-system, BlinkMacSystemFont, Inter, "Trebuchet MS", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", sans-serif;
-  --numeric: Inter, "Noto Sans SC", "Segoe UI", sans-serif;
+  --sans: Inter, 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+  --numeric: var(--sans);
+  --weight-body: 440;
+  --weight-label: 540;
+  --weight-figure: 620;
+  --type-figure: clamp(21px, 1.65vw, 26px);
+  --type-caption: 12px;
   --radius: 8px;
   --radius-sm: 5px;
   --motion: 150ms;
@@ -47,11 +53,11 @@
   --down: var(--loss);
   --chart-up: var(--rise);
   --chart-down: var(--fall);
-  --equity: var(--accent);
-  --bonds: var(--violet);
-  --fx: var(--series-6);
-  --metal: var(--gold);
-  --crypto: var(--series-5);
+  --equity: var(--plot-blue);
+  --bonds: var(--plot-purple);
+  --fx: var(--plot-teal);
+  --metal: var(--plot-gold);
+  --crypto: var(--plot-pink);
   /* type scale */
   --fs-micro: 12px;
   --fs-2xs: 12px;
@@ -91,7 +97,13 @@
   --fall: #f2394a;
   --series-5: #e43c7c;
   --series-6: #008f9f;
-  --chart-grid: #edf0f4;
+  --chart-grid: #e9ecf2;
+  --plot-blue: #2962f5;
+  --plot-purple: #8854d9;
+  --plot-gold: #ce7a00;
+  --plot-teal: #00988e;
+  --plot-pink: #dc447c;
+  --plot-slate: #4b7dad;
   --chart-pointer: #8b919d;
   --chart-heat-text: #151c29;
   --chart-heat-mid: #f1f3f6;
@@ -120,7 +132,13 @@
   --fall: #f2495b;
   --series-5: #fc6e9c;
   --series-6: #28c8dc;
-  --chart-grid: #24262c;
+  --chart-grid: #292c34;
+  --plot-blue: #719cff;
+  --plot-purple: #b28bff;
+  --plot-gold: #f3af46;
+  --plot-teal: #27c6ad;
+  --plot-pink: #fb74a8;
+  --plot-slate: #88bedf;
   --chart-pointer: #818692;
   --chart-heat-text: #fafafa;
   --chart-heat-mid: #262934;
@@ -135,3 +153,15 @@
 @media(max-width: 720px) {
   :root { --gutter: 14px; --pad: 14px; --gap: 12px; --bar: 52px; }
 }
+
+body, button, input, select, textarea, table, kbd {
+  font-family: var(--sans);
+  font-variant-numeric: lining-nums tabular-nums;
+  font-feature-settings: 'tnum' 1, 'lnum' 1;
+}
+
+.plot-tip { min-width: 165px; font-family: var(--numeric); }
+.plot-tip small { color: var(--text-mute); font-size: var(--type-caption); }
+.plot-tip time { display: block; color: var(--text-mute); font-size: var(--type-caption); margin-bottom: 4px; }
+.plot-tip > div { display: flex; align-items: center; gap: 5px; }
+.plot-tip b { font-weight: var(--weight-figure); margin-left: auto; padding-left: 14px; }

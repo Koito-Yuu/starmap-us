@@ -1,6 +1,7 @@
 import * as ui from '../ui.js';
 import * as charts from '../charts.js';
-import { $, $$, esc, fmtNum, isNum, cssVar } from '../utils.js';
+import { tickLabel } from '../chart-style.js';
+import { $, $$, esc, fmtNum, fmtSigned, isNum, cssVar } from '../utils.js';
 import { tableEmpty } from './common.js';
 
 const RANGE_LABELS = {
@@ -16,11 +17,11 @@ function pct(value, digits = 1) {
 }
 
 function signedPct(value, digits = 1) {
-  return isNum(value) ? `${Number(value) > 0 ? '+' : ''}${fmtNum(value, digits)}%` : '—';
+  return fmtSigned(value, digits, '%');
 }
 
 function signedNum(value, digits = 2) {
-  return isNum(value) ? `${Number(value) > 0 ? '+' : ''}${fmtNum(value, digits)}` : '—';
+  return fmtSigned(value, digits);
 }
 
 function vol(value, digits = 2) {
@@ -41,7 +42,9 @@ function termStripHtml(term) {
     .sort((left, right) => Number(left.days || 9999) - Number(right.days || 9999))
     .map((item) => {
       const latest = currentMap.get(termKey(item));
-      return `<div><span>${esc(termLabel(item))}</span><b>${vol(latest?.value)}</b><em>${esc(latest?.as_of || '当前未知')}</em></div>`;
+      const date = latest?.as_of;
+      const stamp = date ? `<time datetime="${esc(date)}" title="${esc(date)}">${esc(date.slice(5, 10))}</time>` : '<span>—</span>';
+      return `<div><span>${esc(termLabel(item))}</span><b>${vol(latest?.value)}</b>${stamp}</div>`;
     })
     .join('');
 }
@@ -72,94 +75,11 @@ function slice(points, range) {
   return (points || []).slice(-(RANGE_POINTS[range] || 252));
 }
 
-function tooltipBase(formatter) {
-  return {
-    trigger: 'axis',
-    axisPointer: { type: 'line' },
-    backgroundColor: cssVar('--chart-tooltip-bg', 'rgba(8, 14, 24, 0.97)'),
-    borderColor: cssVar('--chart-tooltip-border', 'rgba(126, 160, 214, 0.26)'),
-    borderWidth: 1,
-    padding: [8, 11],
-    textStyle: { color: cssVar('--text', '#e6edf7'), fontSize: 12 },
-    formatter,
-  };
-}
-
 function lineChart(el, points, series, { digits = 2, yMin, marks = [] } = {}) {
-  if (!el || !points?.length || !series?.some((item) => points.some((point) => isNum(item.get(point))))) return null;
-  const dates = points.map((point) => point.d);
-  const colors = charts.palette();
-  const markData = marks.filter((mark) => isNum(mark.value)).map((mark) => ({
-    yAxis: mark.value,
-    label: {
-      show: true,
-      position: 'insideEndTop',
-      formatter: mark.label,
-      color: mark.color || cssVar('--text-mute', '#7e9ab8'),
-      fontSize: 9.5,
-      padding: [1, 3],
-    },
-    lineStyle: {
-      color: mark.color || cssVar('--text-mute', '#7e9ab8'),
-      opacity: 0.4,
-      width: 0.9,
-      type: [4, 4],
-    },
-  }));
-  return charts.create(el, {
-    animationDuration: 160,
-    animationDurationUpdate: 160,
-    grid: { left: 8, right: 14, top: 30, bottom: 2, containLabel: true },
-    legend: series.length > 1 ? {
-      top: 0,
-      left: 0,
-      itemWidth: 8,
-      itemHeight: 8,
-      textStyle: { color: cssVar('--text-mute', '#7e9ab8'), fontSize: 10 },
-    } : undefined,
-    tooltip: tooltipBase((params) =>
-      `${params?.[0]?.axisValueLabel || ''}<br/>${(params || [])
-        .filter((item) => isNum(item.value))
-        .map((item) => `${item.marker} ${esc(item.seriesName)}：${fmtNum(item.value, digits)}`)
-        .join('<br/>')}`,
-    ),
-    xAxis: {
-      type: 'category',
-      data: dates,
-      boundaryGap: false,
-      axisLabel: {
-        color: cssVar('--text-mute', '#7e9ab8'),
-        fontSize: 10,
-        hideOverlap: true,
-        formatter: (value) => String(value).slice(5),
-      },
-      axisLine: { lineStyle: { color: cssVar('--border', 'rgba(126,160,214,0.14)') } },
-      axisTick: { show: false },
-    },
-    yAxis: {
-      type: 'value',
-      min: yMin,
-      scale: true,
-      axisLabel: { color: cssVar('--text-mute', '#7e9ab8'), fontSize: 10 },
-      splitLine: { lineStyle: { color: cssVar('--border', 'rgba(126,160,214,0.14)') } },
-    },
-    series: series.map((item, index) => ({
-      name: item.name,
-      type: 'line',
-      data: points.map((point) => item.get(point)),
-      showSymbol: false,
-      connectNulls: false,
-      smooth: false,
-      lineStyle: {
-        width: item.width || 1.6,
-        color: item.color || colors[index % colors.length],
-        type: item.dashed ? 'dashed' : 'solid',
-      },
-      itemStyle: { color: item.color || colors[index % colors.length] },
-      areaStyle: item.area ? { color: item.color || colors[index % colors.length], opacity: 0.1 } : undefined,
-      markLine: markData.length && index === 0 ? { silent: true, symbol: 'none', data: markData } : undefined,
-    })),
-  });
+  return charts.observationLines(el, {
+    dates: points.map((p) => p.d),
+    series: series.map((row) => ({ ...row, values: points.map(row.get) })),
+  }, { unit: '', digits, yMin, marks, legendVisible: series.length > 1 });
 }
 
 function termKey(item) {
@@ -196,37 +116,29 @@ function termChart(el, term) {
   });
   if (!definitions.some((definition) => definition.aligned.some((item) => isNum(item?.value)))) return null;
   return charts.create(el, {
-    animationDuration: 160,
-    animationDurationUpdate: 160,
-    grid: { left: 8, right: 14, top: 30, bottom: 2, containLabel: true },
-    legend: {
-      top: 0,
-      left: 0,
-      itemWidth: 8,
-      itemHeight: 8,
-      textStyle: { color: cssVar('--text-mute', '#7e9ab8'), fontSize: 10 },
-    },
-    tooltip: tooltipBase((params) => {
+    grid: { left: 6, right: 22, top: 40, bottom: 5, containLabel: true },
+    legend: { top: 0 },
+    tooltip: { trigger: 'axis', axisPointer: { type: 'line' }, formatter: (params) => {
       const index = params?.[0]?.dataIndex;
       const rows = definitions.map((definition) => {
         const item = definition.aligned[index];
         const meta = [item?.as_of, isNum(item?.observations) ? `${item.observations} 个观测` : ''].filter(Boolean).join(' · ');
-        return `${esc(definition.name)}：${vol(item?.value)}${meta ? `<br/><span class="chart-tooltip-meta">${esc(meta)}</span>` : ''}`;
+        return `<div>${esc(definition.name)}<b>${vol(item?.value)}</b></div>
+          ${meta ? `<small>${esc(meta)}</small>` : ''}`;
       });
-      return `${esc(termLabel(terms[index]))}<br/>${rows.join('<br/>')}`;
-    }),
+      return `<div class="plot-tip"><time>${esc(termLabel(terms[index]))}</time>${rows.join('')}</div>`;
+    } },
     xAxis: {
       type: 'category',
       data: terms.map(termLabel),
       boundaryGap: false,
-      axisLabel: { color: cssVar('--text-mute', '#7e9ab8'), fontSize: 10 },
       axisLine: { lineStyle: { color: cssVar('--border', 'rgba(126,160,214,0.14)') } },
       axisTick: { show: false },
     },
     yAxis: {
       type: 'value',
       scale: true,
-      axisLabel: { color: cssVar('--text-mute', '#7e9ab8'), fontSize: 10, formatter: (value) => fmtNum(value, 0) },
+      axisLabel: { formatter: (value) => tickLabel(value) },
       splitLine: { lineStyle: { color: cssVar('--border', 'rgba(126,160,214,0.14)') } },
     },
     series: definitions.map((item) => ({
@@ -244,52 +156,18 @@ function termChart(el, term) {
 }
 
 function vrpChart(el, points) {
-  if (!el || !points?.some((point) => isNum(point.vix) && isNum(point.rv))) return null;
-  const dates = points.map((point) => point.d);
-  const values = points.map((point) => {
-    const value = isNum(point.vix) && isNum(point.rv) ? Number(point.vix) - Number(point.rv) : null;
-    return {
-      value,
-      itemStyle: {
-        color: value === null ? cssVar('--text-mute', '#7e9ab8') : value >= 0 ? cssVar('--up', '#34d399') : cssVar('--down', '#f65c6c'),
-        opacity: 0.8,
-      },
-    };
-  });
-  return charts.create(el, {
-    animationDuration: 160,
-    animationDurationUpdate: 160,
-    grid: { left: 8, right: 14, top: 26, bottom: 2, containLabel: true },
-    tooltip: tooltipBase((params) => {
-      const point = points[params?.[0]?.dataIndex];
+  const rows = points.map((p) => ({
+    d: p.d, v: isNum(p.vix) && isNum(p.rv) ? Number(p.vix) - Number(p.rv) : null,
+  }));
+  return charts.changeBars(el, rows, {
+    name: 'VRP 代理', unit: '', digits: 2,
+    tooltipFormatter: (params) => {
+      const index = params[0]?.dataIndex;
+      const point = points[index];
       if (!point) return '';
-      return `${params[0].axisValueLabel}<br/>VIX ${vol(point.vix)} · RV21 ${vol(point.rv)}<br/>VRP 代理 ${signedNum(isNum(point.vix) && isNum(point.rv) ? Number(point.vix) - Number(point.rv) : null)}`;
-    }),
-    xAxis: {
-      type: 'category',
-      data: dates,
-      axisLabel: { color: cssVar('--text-mute', '#7e9ab8'), fontSize: 10, hideOverlap: true, formatter: (value) => String(value).slice(5) },
-      axisLine: { lineStyle: { color: cssVar('--border', 'rgba(126,160,214,0.14)') } },
-      axisTick: { show: false },
+      return `<div class="plot-tip"><time>${esc(point.d)}</time><div>VIX<b>${vol(point.vix)}</b></div>
+        <div>RV21<b>${vol(point.rv)}</b></div><div>VRP 代理<b>${signedNum(rows[index].v)}</b></div></div>`;
     },
-    yAxis: {
-      type: 'value',
-      scale: true,
-      axisLabel: { color: cssVar('--text-mute', '#7e9ab8'), fontSize: 10 },
-      splitLine: { lineStyle: { color: cssVar('--border', 'rgba(126,160,214,0.14)') } },
-    },
-    series: [{
-      name: 'VRP 代理',
-      type: 'bar',
-      data: values,
-      barWidth: '60%',
-      markLine: {
-        silent: true,
-        symbol: 'none',
-        label: { show: false },
-        data: [{ yAxis: 0, lineStyle: { color: cssVar('--text-mute', '#7e9ab8'), opacity: 0.4, width: 0.9 } }],
-      },
-    }],
   });
 }
 
@@ -309,7 +187,11 @@ export function mountVixSection(host, payload) {
   if (!host) return null;
   if (!payload?.available) {
     host.innerHTML = `
-      <div class="signal-grid vix-grid">
+      <div class="research-toolbar">
+      <p><strong>观察区间</strong><span>波动率独立设置</span></p>
+      ${rangeControl}
+    </div>
+    <div class="signal-grid vix-grid">
         <section class="panel span-12">${ui.emptyState(payload?.loadError ? '波动率数据加载失败' : '暂无波动率数据', payload?.loadError || payload?.note || '波动率历史数据暂不可用。')}</section>
       </div>`;
     return null;
@@ -331,11 +213,14 @@ export function mountVixSection(host, payload) {
     </div>`;
 
   host.innerHTML = `
+    <div class="research-toolbar">
+      <p><strong>观察区间</strong><span>波动率独立设置</span></p>
+      ${rangeControl}
+    </div>
     <div class="signal-grid vix-grid">
       <section class="panel span-7">
         <div class="panel-head">
-          <div class="panel-title"><span data-vix-main-label>VIX 走势</span> <span class="sub">VIX / VVIX 独立切换</span></div>
-          <div class="panel-actions">${rangeControl}</div>
+          <div class="panel-title"><span data-vix-main-label>VIX 走势</span> <span class="sub">VIX 与 VVIX · CBOE 日收盘</span></div>
         </div>
         <div class="panel-body tight">
           <div class="vix-chart-toolbar">

@@ -6,7 +6,7 @@ function toneLabel(tone) {
 }
 
 function sectionColor(index) {
-  return ['var(--accent)', 'var(--violet)', 'var(--gold)', 'var(--series-6)', 'var(--series-5)'][index % 5];
+  return ['var(--plot-blue)', 'var(--plot-purple)', 'var(--plot-gold)', 'var(--plot-teal)', 'var(--plot-pink)'][index % 5];
 }
 
 function excerpt(text, limit = 360) {

@@ -1,6 +1,6 @@
 import * as charts from '../charts.js';
 import { icon, emptyState } from '../ui.js';
-import { $, esc, fmtNum, isNum, safeUrl } from '../utils.js';
+import { $, esc, fmtNum, fmtSigned, isNum, safeUrl } from '../utils.js';
 
 export const instruments = {
   SPY: ['美股', 'trendUp', 'equity', '标普 500 ETF'],
@@ -12,7 +12,7 @@ export const instruments = {
 
 export function value(n, unit = '', signed = false, digits = 2) {
   if (!isNum(n)) return '—';
-  return `${signed && n > 0 ? '+' : ''}${fmtNum(n, digits)}${esc(unit)}`;
+  return `${signed ? fmtSigned(n, digits) : fmtNum(n, digits)}${esc(unit)}`;
 }
 
 export function link(url, text) {

@@ -23,79 +23,69 @@ export function safeUrl(url) {
   return /^https?:\/\//i.test(text) ? text : '';
 }
 
+// Share formatters between quotes, tables, axes and tooltips. Decide the sign
+// after rounding so that very small moves never display as +0.00 or -0.00.
+const numberFormats = new Map();
+
+function decimal(value, digits, signed = false, minimum = digits) {
+  const key = `${minimum}:${digits}`;
+  if (!numberFormats.has(key)) {
+    numberFormats.set(key, new Intl.NumberFormat('en-US', {
+      minimumFractionDigits: minimum,
+      maximumFractionDigits: digits,
+      signDisplay: 'exceptZero',
+    }));
+  }
+  const text = numberFormats.get(key).format(value);
+  return !signed && text.startsWith('+') ? text.slice(1) : text;
+}
+
 export function fmtNum(value, digits = 2) {
-  if (!isNum(value)) return '—';
-  return Number(value).toLocaleString('en-US', {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  });
+  return isNum(value) ? decimal(value, digits) : '—';
+}
+
+export function fmtSigned(value, digits = 2, suffix = '') {
+  return isNum(value) ? decimal(value, digits, true) + suffix : '—';
 }
 
 export function fmtInt(value) {
-  if (!isNum(value)) return '—';
-  return Math.round(Number(value)).toLocaleString('en-US');
+  return isNum(value) ? decimal(Math.round(Number(value)), 0) : '—';
 }
 
 export function fmtPct(value, digits = 2, signed = true) {
-  if (!isNum(value)) return '—';
-  const number = Number(value);
-  const sign = signed && number > 0 ? '+' : '';
-  return `${sign}${number.toFixed(digits)}%`;
+  return isNum(value) ? decimal(value, digits, signed) + '%' : '—';
 }
 
 export function fmtPrice(value) {
-  if (!isNum(value)) return '—';
-  const number = Number(value);
-  const digits = Math.abs(number) < 1 ? 4 : 2;
-  return number.toLocaleString('en-US', {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  });
+  return fmtNum(value, Math.abs(value) < 1 ? 4 : 2);
 }
 
 export function fmtMoney(value, digits = 2) {
-  if (!isNum(value)) return '—';
-  return `$${Number(value).toLocaleString('en-US', {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  })}`;
-}
-
-export function fmtMoneyCompact(value, digits = 1) {
-  if (!isNum(value)) return '—';
-  const number = Number(value);
-  const abs = Math.abs(number);
-  const sign = number < 0 ? '-' : '';
-  const compact = (unit, label) => {
-    const valueText = (abs / unit).toFixed(digits).replace(/\.0+$/, '');
-    const formatted = Number(valueText).toLocaleString('en-US', { maximumFractionDigits: digits });
-    return `${sign}${formatted} ${label}`;
-  };
-  if (abs >= 1e12) return compact(1e12, '万亿美元');
-  if (abs >= 1e8) return compact(1e8, '亿美元');
-  if (abs >= 1e4) return compact(1e4, '万美元');
-  return `${sign}${abs.toLocaleString('en-US', { maximumFractionDigits: 2 })} 美元`;
+  return isNum(value) ? `$${fmtNum(value, digits)}` : '—';
 }
 
 export function fmtSignedMoney(value, digits = 2) {
   if (!isNum(value)) return '—';
-  const number = Number(value);
-  const prefix = number > 0 ? '+' : number < 0 ? '-' : '';
-  return `${prefix}$${Math.abs(number).toLocaleString('en-US', {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  })}`;
+  return decimal(value, digits, true).replace(/^([+-]?)/, '$1$');
+}
+
+function compactNumber(value, digits, money) {
+  if (!isNum(value)) return '—';
+  const n = Number(value);
+  for (const [scale, unit] of [[1e12, '万亿'], [1e8, '亿'], [1e4, '万']]) {
+    if (Math.abs(n) < scale) continue;
+    const text = decimal(n / scale, digits, false, money ? 0 : digits);
+    return `${text} ${unit}${money ? '美元' : ''}`;
+  }
+  return decimal(n, money ? 2 : digits, false, 0) + (money ? ' 美元' : '');
+}
+
+export function fmtMoneyCompact(value, digits = 1) {
+  return compactNumber(value, digits, true);
 }
 
 export function fmtCompact(value, digits = 2) {
-  if (!isNum(value)) return '—';
-  const number = Number(value);
-  const abs = Math.abs(number);
-  const sign = number < 0 ? '-' : '';
-  if (abs >= 1e12) return `${sign}${(abs / 1e12).toFixed(digits)} 万亿`;
-  if (abs >= 1e8) return `${sign}${(abs / 1e8).toFixed(digits)} 亿`;
-  if (abs >= 1e4) return `${sign}${(abs / 1e4).toFixed(digits)} 万`;
-  return `${sign}${abs.toLocaleString('en-US', { maximumFractionDigits: digits })}`;
+  return compactNumber(value, digits, false);
 }
 
 export function fmtShares(value) {
@@ -235,7 +225,7 @@ export function hexToRgba(hex, alpha = 1) {
 
 export function formatRangeValue(value, decimals = 2, unit = '') {
   if (!isNum(value)) return '—';
-  return `${Number(value).toFixed(decimals)}${unit}`;
+  return `${fmtNum(value, decimals)}${unit}`;
 }
 
 export function groupBy(list, keyFn) {

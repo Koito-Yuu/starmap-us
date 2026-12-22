@@ -22,17 +22,27 @@ function miniChart(bars) {
   if (valid.length < 2) return '<div class="mini-empty">暂无历史走势</div>';
   const values = valid.map((p) => Number(p.c));
   const low = Math.min(...values), high = Math.max(...values);
-  const coords = values.map((v, i) =>
-    `${(284 * i / (values.length - 1)).toFixed(2)} ${(84 - (v - low) * 78 / (high - low || 1)).toFixed(2)}`);
-  const path = 'M' + coords.join(' L');
+  // Keep each observed run at its original position and close its fill separately.
+  let line = '', area = '', startX;
+  bars.forEach((bar, i) => {
+    if (!isNum(bar.c)) return;
+    const x = (284 * i / (bars.length - 1)).toFixed(2);
+    const y = (84 - (bar.c - low) * 78 / (high - low || 1)).toFixed(2);
+    const begin = !isNum(bars[i - 1]?.c);
+    const segment = `${begin ? 'M' : 'L'}${x} ${y}`;
+    if (begin) startX = x;
+    line += segment;
+    area += segment;
+    if (!isNum(bars[i + 1]?.c)) area += `L${x} 92H${startX}Z`;
+  });
   const delta = values[0] > 0 ? 100 * (values.at(-1) / values[0] - 1) : null;
   return `<div class="mini-trace ${tone(delta)}">
     <svg viewBox="0 0 284 92" preserveAspectRatio="none" role="img" aria-label="近三个月日线">
       <defs><linearGradient id="trace-fill" x1="0" x2="0" y1="0" y2="1">
-        <stop offset="0" stop-color="currentColor" stop-opacity=".20"/><stop offset="1" stop-color="currentColor" stop-opacity=".015"/>
+        <stop offset="0" stop-color="currentColor" stop-opacity=".18"/><stop offset="1" stop-color="currentColor" stop-opacity=".015"/>
       </linearGradient></defs>
-      <path d="${path} L284 92H0Z" fill="url(#trace-fill)"/>
-      <path d="${path}" stroke="currentColor" stroke-linejoin="round" stroke-width="1.8" fill="none" vector-effect="non-scaling-stroke"/>
+      <path d="${area}" fill="url(#trace-fill)"/>
+      <path d="${line}" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.5" fill="none" vector-effect="non-scaling-stroke"/>
     </svg>
     <div><span>近三个月 · ${esc(valid.at(-1).t)}</span>${fmtPct(delta)}</div>
   </div>`;

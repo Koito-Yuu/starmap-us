@@ -3,7 +3,7 @@ import { api } from '../api.js';
 import { store } from '../store.js';
 import * as ui from '../ui.js';
 import * as charts from '../charts.js';
-import { $, $$, esc, fmtDate, fmtNum, fmtPct, isNum, tone } from '../utils.js';
+import { $, $$, esc, fmtDate, fmtNum, fmtPct, fmtSigned, isNum, tone } from '../utils.js';
 import { asOfBadge, bindSections, viewHead } from './common.js';
 
 export const meta = {
@@ -38,9 +38,7 @@ function weightTotal(holdings) {
 }
 
 function fmtPp(value, digits = 1) {
-  if (!isNum(value)) return '—';
-  const number = Number(value);
-  return `${number > 0 ? '+' : ''}${fmtNum(number, digits)}pp`;
+  return fmtSigned(value, digits, ' pp');
 }
 
 function riskGapTone(value) {

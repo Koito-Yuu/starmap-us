@@ -1,7 +1,7 @@
 import { api } from './api.js';
 import { create, clear, treemap } from './charts.js';
 import { instruments } from './views/research.js';
-import { $, $$, esc, fmtPct, fmtNum, isNum, tone } from './utils.js';
+import { $, $$, esc, fmtPct, fmtNum, isNum, tone, cssVar, hexToRgba } from './utils.js';
 
 try {
   const settings = JSON.parse(localStorage.getItem('starmap.settings.v1'));
@@ -30,31 +30,28 @@ document.addEventListener('keydown', (e) => {
 
 function draw(el, points) {
   const values = points.map((p) => p.v);
-  const line = '#4e80ff';
-  const grid = { lineStyle: { color: '#222633', width: 1 } };
+  const line = cssVar('--plot-blue');
+  const grid = { show: true };
   const axis = { axisTick: { show: false }, axisLine: { show: false }, splitLine: grid };
   create(el, {
     animation: false,
     grid: { left: 1, top: 20, right: 54, bottom: 22 },
     tooltip: {
-      trigger: 'axis', confine: true, backgroundColor: '#171c27', borderColor: '#393f50',
-      textStyle: { color: '#f8f9fe', fontFamily: 'Inter' },
-      formatter: ([row]) => `${esc(row.name)}　<b>${fmtNum(row.value)}</b>`,
-      axisPointer: { type: 'line', lineStyle: { color: '#8293af', type: 'dashed' } },
+      trigger: 'axis', axisPointer: { type: 'line' },
+      formatter: ([row]) => `<div class="plot-tip"><div>${esc(row.name)}<b>${fmtNum(row.value)}</b></div></div>`,
     },
     xAxis: { ...axis, type: 'category', data: points.map((p) => p.d), boundaryGap: false,
       axisLabel: { show: false, interval: Math.floor(points.length / 8) },
     },
     yAxis: { ...axis, type: 'value', scale: true, position: 'right', splitNumber: 5,
-      axisLabel: { color: '#929bad', fontSize: 12, fontFamily: 'Inter' },
     },
     series: [{ type: 'line', data: values, showSymbol: false, itemStyle: { color: line },
-      lineStyle: { color: line, width: 2.7, shadowBlur: 12, shadowColor: '#2459ff66' },
+      lineStyle: { color: line, width: 2 },
       areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [
-        { offset: 0, color: '#285dffba' }, { offset: 1, color: '#285dff03' },
+        { offset: 0, color: hexToRgba(line, .34) }, { offset: 1, color: hexToRgba(line, 0) },
       ] } },
       markPoint: { silent: true, symbol: 'circle', symbolSize: 9, label: { show: false },
-        itemStyle: { color: '#6398ff', borderColor: '#275cf966', borderWidth: 7 },
+        itemStyle: { color: line, borderColor: hexToRgba(line, .25), borderWidth: 6 },
         data: [{ coord: [values.length - 1, values.at(-1)] }] },
     }],
   });

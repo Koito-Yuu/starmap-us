@@ -70,6 +70,22 @@ export function newsList(items, { limit = 8, emptyTitle = '暂无相关资讯' }
     </div>`;
 }
 
+// Keep the selected section reachable when the quotes board or viewport changes size.
+function centerTab(nav, tab) {
+  nav.scrollLeft = Math.max(0, tab.offsetLeft - (nav.clientWidth - tab.offsetWidth) / 2);
+}
+
+const tabWidths = new ResizeObserver((entries) => {
+  for (const { target: nav } of entries) {
+    if (!nav.isConnected) {
+      tabWidths.unobserve(nav);
+      continue;
+    }
+    const tab = nav.querySelector('[aria-pressed="true"]');
+    if (tab && nav.scrollWidth > nav.clientWidth) centerTab(nav, tab);
+  }
+});
+
 // Persist the selected research section in the URL without remounting its page.
 export function bindSections(root, initial, onSelect) {
   const panels = Array.from(root.querySelectorAll('.section-holder > [data-section]'));
@@ -87,7 +103,7 @@ export function bindSections(root, initial, onSelect) {
     for (const b of nav.children) {
       const active = b.dataset.sectionKey === panel.dataset.section;
       b.setAttribute('aria-pressed', String(active));
-      if (active) nav.scrollLeft = Math.max(0, b.offsetLeft - (nav.clientWidth - b.offsetWidth) / 2);
+      if (active) centerTab(nav, b);
     }
     if (clicked) {
       const [path, query] = location.hash.split('?');
@@ -106,4 +122,5 @@ export function bindSections(root, initial, onSelect) {
     if (b && b.getAttribute('aria-pressed') !== 'true') select(b.dataset.sectionKey, true);
   };
   select(initial);
+  tabWidths.observe(nav);
 }
