@@ -28,6 +28,34 @@ class ComparisonTests(unittest.TestCase):
         points[-1]["v"] = final
         return points
 
+    def test_overview_labels_funds_and_aligns_completed_sessions(self):
+        rows = [{"t": d, "c": 100 + i} for i, d in enumerate(self.days)]
+        payload = brief.compare_etfs(
+            {
+                "SPX": {"symbol": "SPY", "bars": rows},
+                "COMP": {"symbol": "QQQ", "bars": rows[:-3] + rows[-2:], "stale": True},
+                "DJIA": {},
+            },
+            datetime.fromisoformat(self.days[-1] + "T15:52:00").replace(tzinfo=ET),
+        )
+        self.assertEqual(len(payload["trend_dates"]), 60)
+        self.assertEqual(payload["trend_dates"][-1], self.days[-2])
+        self.assertNotIn(self.days[-3], payload["trend_dates"])
+        self.assertEqual(payload["sparklines"]["SPX"], payload["sparklines"]["COMP"])
+        self.assertEqual(payload["trend_details"]["COMP"]["symbol"], "QQQ")
+        self.assertTrue(payload["trend_details"]["COMP"]["stale"])
+        self.assertNotIn("DJIA", payload["sparklines"])
+
+    def test_overview_does_not_compare_disjoint_dates(self):
+        rows = [{"t": d, "c": 100} for d in self.days]
+        histories = {
+            "SPX": {"symbol": "SPY", "bars": rows[:10]},
+            "COMP": {"symbol": "QQQ", "bars": rows[-10:]},
+        }
+        now = datetime.fromisoformat(self.days[-1] + "T16:05:00").replace(tzinfo=ET)
+        self.assertEqual(brief.compare_etfs(histories, now), {})
+        self.assertEqual(brief.compare_etfs({}, now), {})
+
     def test_all_six_rules_require_both_direction_and_anomaly(self):
         for rule in brief.RULES:
             with self.subTest(rule=rule.name):

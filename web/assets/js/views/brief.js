@@ -26,9 +26,9 @@ function tiles(assets, focus) {
     const { id, as_of, change, stale } = item;
     const [name, glyph, hue, description] = instruments[id];
     const date = as_of ? as_of.slice(5) : '缺失';
-    return `<a class="asset-card panel" href="${focus === id ? '#/brief' : assetPath(id)}" style="--key:var(--${hue})"
+    return `<a class="asset-card" href="${focus === id ? '#/brief' : assetPath(id)}" style="--key:var(--${hue})"
         title="${esc(description)} · ${esc(as_of || '暂无观测')} · 较上一期变化 · 近 40 期走势" ${focus === id ? 'aria-current="page"' : ''}>
-      <div><i>${icon(glyph, 17)}</i><strong>${name}</strong><span>${id}</span>${icon('chevronRight', 14)}</div>
+      <div><i>${icon(glyph, 17)}</i><strong>${name}</strong><span>${id}</span></div>
       <div><b>${fmtNum(item.value)}</b><span class="asset-spark" data-spark="${id}"></span></div>
       <div><em class="${tone(change)}">${fmtPct(change)}</em><small class="${stale ? 'warning-ink' : ''}">${stale ? '滞后 · ' : ''}${date}</small></div>
     </a>`;
@@ -46,7 +46,7 @@ function calendar({ events, missing }) {
     const labels = [...list.filter((e) => !e.cusip).map((e) => e.name), count ? `美债拍卖 × ${count}` : ''].filter(Boolean);
     const eta = list[0].days;
     return `<details><summary><time>${date.slice(5)}</time><span>${esc(labels.join(' · '))}</span>
-      <small>${eta === 0 ? '今日' : eta === 1 ? '明日' : eta + ' 天后'}</small>${icon('chevronDown', 14)}</summary>
+      <small>${eta === 0 ? '今日' : eta === 1 ? '明日' : eta + ' 天后'}</small></summary>
       ${list.map((e) => `<p>${link(e.url, e.name)} <small>${esc(e.time || '')} ${esc(e.cusip || '')}</small></p>`).join('')}</details>`;
   });
   return `<section class="panel calendar-list">${title('calendar', '事件日历', '<small>未来 14 天 · ET</small>')}
@@ -175,11 +175,15 @@ function workbench(root, data, asset, params) {
     return;
   }
   desk.innerHTML = `<div class="bench-actions">${segments('研究视图', 'mode', views, mode)}
-      ${segments('观察窗口', 'period', available, windowSize)}</div>
+      <div class="bench-tools">${segments('观察窗口', 'period', available, windowSize)}
+        <button type="button" class="tool" data-snapshot title="导出图表 PNG" aria-label="导出图表 PNG">${icon('camera')}</button>
+        <button type="button" class="tool" data-focus-mode title="专注模式 · Shift F" aria-label="专注模式">${icon('expand')}</button>
+      </div></div>
     <div class="bench-content"></div><footer></footer>`;
   const area = $('.bench-content', desk);
   const footer = $('footer', desk);
   const render = () => {
+    $('[data-snapshot]', desk).disabled = mode !== 'trend';
     const item = windows[windowSize];
     const days = (asset ? asset.points.map((p) => p.d) : market.dates).slice(-windowSize - 1);
     const dates = `${days[0]} — ${days.at(-1)}`;
@@ -211,6 +215,14 @@ function workbench(root, data, asset, params) {
       note = asset ? `${instruments[asset.id][3]} · ${asset.stale ? '滞后观测' : asset.id === 'USD/JPY' ? '纽约午间' : '收盘序列'}`
         : `${lines.length}/5 类资产 · 共同起点累计回报`;
     }
+    for (const a of $$('.asset-card, .back-row a', root)) {
+      const url = a.hash.split('?')[0];
+      const search = new URLSearchParams(a.hash.split('?')[1]);
+      search.set('period', windowSize);
+      if (mode === 'risk') search.set('mode', mode);
+      else search.delete('mode');
+      a.hash = url + '?' + search;
+    }
     footer.innerHTML = `<span>${note}</span><time>${dates}</time>`;
   };
   desk.addEventListener('click', (event) => {
@@ -225,6 +237,13 @@ function workbench(root, data, asset, params) {
       $$('[data-line]', desk).find((b) => b.dataset.line === line)?.focus({ preventScroll: true });
       return;
     }
+    if (button.hasAttribute('data-snapshot')) {
+      charts.exportPNG($('.bench-chart', area), `Starmap-${asset?.id.replace('/', '-') || 'assets'}-${windowSize}-${data.cutoff}.png`, {
+        title: (asset ? instruments[asset.id][3] : '跨资产累计回报') + ' · ' + windowSize + ' 期',
+        detail: [$('time', footer).textContent, asset ? $('span', footer).textContent : '共同观测 · 美东收盘对齐'].join(' · '),
+      });
+    }
+    if (!next && !period) return;
     if (next) mode = next;
     if (period) windowSize = Number(period);
     pressed(button);
@@ -295,14 +314,16 @@ export async function mount(root, params, ctx) {
     </div>
     ${issues.length ? `<p class="desk-warn">${icon('alert', 15)}部分数据滞后或缺失，受影响的监测暂停评估。${esc(issues.join('、'))}</p>` : ''}
     ${tiles(assets, asset?.id)}
-    ${asset ? '' : highlight(data)}
     ${asset ? `<div class="back-row"><a href="#/brief">${icon('arrowLeft')}全部资产</a>${instruments[asset.id][3]} · ${asset.id}</div>` : ''}
+    <section class="bench" data-bench></section>
+    ${asset ? '' : highlight(data)}
     <div class="desk-grid">
-      <section class="panel bench" data-bench></section>
       ${asset ? focusResearch(data, asset) : radar(data)}
+      <div class="brief-side">
       <section class="panel">${title('activity', '宏观与融资', `<a href="#/liquidity">流动性传导 ${icon('chevronRight', 14)}</a>`)}
         ${macroRows(data)}</section>
       ${calendar(data.calendar)}
+      </div>
     </div>
   </section>`;
   const strip = $('.asset-strip', root);

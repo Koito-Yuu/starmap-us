@@ -302,23 +302,27 @@ export function sparkline(el, values, positive = true) {
   });
 }
 
-function heatColor(change, alphaFloor = 0.16) {
-  const pct = Number(change || 0);
-  const base = pct >= 0 ? color('--up', '#34d399') : color('--down', '#f65c6c');
-  const strength = Math.min(Math.abs(pct) / 4, 1);
-  return hexToRgba(base, alphaFloor + strength * 0.52);
+// Keep a neutral centre and use the user's rise/fall convention for the two tails.
+function heatColor(change) {
+  const key = Number(change) >= 0 ? '--chart-up' : '--chart-down';
+  const base = color(key).slice(1);
+  const t = Math.min(1, Math.sqrt(Math.abs(Number(change)) / 4));
+  const rgb = [69, 76, 94].map((from, i) => {
+    const to = parseInt(base.slice(i * 2, i * 2 + 2), 16);
+    return Math.round(from + (to - from) * t);
+  });
+  return `rgb(${rgb.join(',')})`;
 }
 
 export function treemap(el, items, { onSelect } = {}) {
   const points = (items || []).filter((item) => isNum(item.market_cap) && isNum(item.change_pct));
   if (!points.length) return null;
   const totalCap = points.reduce((sum, item) => sum + Math.max(Number(item.market_cap), 1), 0);
-  const tileArea = Math.max(el.clientWidth || 0, 1) * Math.max(el.clientHeight || 0, 1);
   const data = points.map((item) => ({
     name: item.symbol,
     value: Math.max(Number(item.market_cap), 1),
     symbol: item.symbol,
-    label: item.name,
+    company: item.name,
     change: Number(item.change_pct),
     industry: item.industry,
     cap: Number(item.market_cap),
@@ -342,8 +346,8 @@ export function treemap(el, items, { onSelect } = {}) {
           const tone = Number(item.change) >= 0 ? color('--up') : color('--down');
           return `
             <div style="min-width:132px;font-family:${FONT};font-size:12px;line-height:1.8">
-              <div style="color:${C.text};font-size:13px;font-weight:600">${esc(item.name)} · ${esc(item.symbol)}</div>
-              <div style="color:${C.mute}">${esc(item.label || '')}</div>
+              <div style="color:${C.text};font-size:13px;font-weight:600">${esc(item.symbol)} · ${fmtPct(item.share * 100, 2, false)}</div>
+              <div style="color:${C.mute}">${esc(item.company || '')}</div>
               <div style="color:${C.mute}">${esc(item.industry || '行业未分类')}</div>
               <div style="display:flex;justify-content:space-between;gap:18px;margin-top:3px"><span style="color:${C.mute}">涨跌幅</span><span style="color:${tone}">${fmtPct(item.change)}</span></div>
               <div style="display:flex;justify-content:space-between;gap:18px"><span style="color:${C.mute}">总市值</span><span style="color:${C.text}">${fmtCompact(item.cap)}美元</span></div>
@@ -364,24 +368,29 @@ export function treemap(el, items, { onSelect } = {}) {
           bottom: 0,
           label: {
             show: true,
-            position: 'insideTopLeft',
-            padding: [7, 5, 0, 6],
-            formatter: (params) => {
-              const item = params.data || {};
-              const sym = String(item.symbol || item.name || '');
-              // squarified 布局下格子边长 ≈ √(占比 × 面积)，按可容纳宽度决定标签层级
-              const side = Math.sqrt(Math.max(Number(item.share) || 0, 0) * tileArea);
-              if (side < sym.length * 7.9 + 14) return '';
-              if (side < 62) return `{sym|${sym}}`;
-              return `{sym|${sym}}\n{pct|${fmtPct(item.change)}}`;
+            position: 'inside', padding: 0, align: 'center', verticalAlign: 'middle',
+            formatter: ({ data: item }) => {
+              if (!item?.symbol) return '';
+              const side = Math.sqrt(item.share * el.clientWidth * el.clientHeight);
+              if (side < Math.max(25, item.symbol.length * 9 + 8)) return '';
+              if (side < 68) return `{small|${item.symbol}}`;
+              return `{${side >= 110 ? 'large' : 'sym'}|${item.symbol}}\n{pct|${fmtPct(item.change)}}`;
             },
             rich: {
-              sym: { color: color('--chart-tile-text', '#f2f6ff'), fontFamily: FONT, fontSize: 13, fontWeight: 600, lineHeight: 18 },
-              pct: { color: color('--chart-tile-sub', 'rgba(240, 246, 255, 0.75)'), fontFamily: FONT, fontSize: 11.5, lineHeight: 16 },
+              large: { color: '#fff', fontFamily: 'Inter', fontSize: 19, fontWeight: 700, lineHeight: 24 },
+              sym: { color: '#fff', fontFamily: 'Inter', fontSize: 14, fontWeight: 640, lineHeight: 19 },
+              small: { color: '#fff', fontFamily: 'Inter', fontSize: 10, fontWeight: 600 },
+              pct: { color: '#fff', fontFamily: 'Inter', fontSize: 12, lineHeight: 16 },
             },
           },
+          // ECharts gives the rich text box the full height of its tile.
+          // Offset the first text line by half of the unused space.
+          labelLayout: ({ rect, labelRect }) => ({
+            x: rect.x + rect.width / 2, y: rect.y + rect.height - labelRect.height / 2,
+            align: 'center', verticalAlign: 'middle', hideOverlap: true,
+          }),
           upperLabel: { show: false },
-          itemStyle: { borderColor: color('--chart-gap', '#070d17'), borderWidth: 2, gapWidth: 2 },
+          itemStyle: { borderColor: color('--chart-gap', '#070d17'), borderWidth: 0, gapWidth: 2 },
           emphasis: { itemStyle: { borderColor: color('--accent', '#5ad1ff'), borderWidth: 2 } },
           levels: [{ itemStyle: { borderWidth: 0, gapWidth: 2 } }],
           data,
@@ -396,20 +405,18 @@ export function treemap(el, items, { onSelect } = {}) {
   );
 }
 
-export function normalizedIndexChart(el, sparklines) {
+export function normalizedEtfChart(el, sparklines, dates, details) {
   const entries = Object.entries(sparklines || {}).filter(([, values]) => Array.isArray(values) && values.length > 2);
-  if (!entries.length) return null;
-  const length = Math.max(...entries.map(([, values]) => values.length));
+  if (!entries.length || !dates.length || entries.some(([key, series]) => !details?.[key] || dates.length !== series.length)) return null;
   const colors = palette();
-  const names = { SPX: '标普 500', COMP: '纳指综合', DJIA: '道琼斯', IWM: '罗素 2000' };
   const series = entries.map(([symbol, values], index) => {
     const baseValue = Number(values.find((value) => isNum(value) && Number(value) !== 0) || values[0]);
     const normalized = values.map((value) => (isNum(value) && baseValue ? Number(((Number(value) / baseValue) * 100).toFixed(2)) : null));
     return {
-      name: names[symbol] || symbol,
+      name: details[symbol].symbol,
       type: 'line',
       data: normalized,
-      smooth: 0.24,
+      smooth: false,
       symbol: 'none',
       lineStyle: { width: 1.8, color: colors[index % colors.length] },
       emphasis: { focus: 'series' },
@@ -427,13 +434,13 @@ export function normalizedIndexChart(el, sparklines) {
               `<div style="display:flex;justify-content:space-between;gap:20px"><span style="color:${item.color}">${esc(item.seriesName)}</span><span>${isNum(item.value) ? Number(item.value).toFixed(2) : '—'}</span></div>`,
           )
           .join('');
-        return `<div style="font-family:${FONT};font-size:12px;min-width:150px"><div style="color:${C.mute};margin-bottom:4px">近 ${length} 个交易日 · 归一化</div>${rows}</div>`;
+        return `<div style="font-family:${FONT};font-size:12px;min-width:150px"><div style="color:${C.mute};margin-bottom:4px">${esc(params[0]?.name)} · 起点 100</div>${rows}</div>`;
       },
     }),
     legend: legend({ top: 0 }),
     grid: { left: 8, right: 14, top: 30, bottom: 4, containLabel: true },
-    xAxis: categoryAxis(Array.from({ length }, (_, index) => index + 1), {
-      axisLabel: { show: false },
+    xAxis: categoryAxis(dates, {
+      axisLabel: { ...sparseDates(dates, 6) },
       axisLine: { show: false },
     }),
     yAxis: valueAxis({
@@ -1117,16 +1124,35 @@ export function candles(
   return chart;
 }
 
-export function exportPNG(el, filename = 'starmap-chart.png') {
+export function exportPNG(el, filename = 'starmap-chart.png', caption = null) {
   const chart = registry.get(el);
   if (!chart) return false;
-  const url = chart.getDataURL({
-    type: 'png',
-    pixelRatio: 2,
-    backgroundColor: cssVar('--panel', '#0b1320'),
-  });
+  const backgroundColor = cssVar('--panel', '#0b1320');
+  const image = chart.renderToCanvas({ pixelRatio: 2, backgroundColor });
+  let canvas = image;
+  if (caption) {
+    canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height + 152;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = backgroundColor;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(image, 0, 152);
+    ctx.fillStyle = C.text;
+    ctx.font = '650 38px Inter, "Noto Sans SC", sans-serif';
+    ctx.fillText(caption.title, 28, 60, canvas.width - 220);
+    ctx.font = '780 31px Inter, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText('Starmap', canvas.width - 26, 60);
+    ctx.fillStyle = C.dim;
+    ctx.font = '450 24px Inter, "Noto Sans SC", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(caption.detail, 28, 111, canvas.width - 54);
+    ctx.fillStyle = C.border;
+    ctx.fillRect(0, 140, canvas.width, 2);
+  }
   const link = document.createElement('a');
-  link.href = url;
+  link.href = canvas.toDataURL('image/png');
   link.download = filename;
   document.body.appendChild(link);
   link.click();
@@ -2673,9 +2699,9 @@ export function researchLines(el, dates, lines, percent = true) {
   const label = (value) => percent ? fmtPct(value) : fmtNum(value, 2);
   return create(el, {
     animation: false,
-    grid: { left: 5, top: 15, right: 26, bottom: 4, containLabel: true },
+    grid: { left: percent ? 43 : 55, top: 19, right: percent ? 69 : 58, bottom: 32 },
     tooltip: tooltip({
-      axisPointer: { type: 'line', lineStyle: { color: C.mute, type: 'dashed' } },
+      axisPointer: { type: 'cross', crossStyle: { color: C.mute, type: 'dashed' } },
       formatter(items) {
         const rows = items.filter((p) => isNum(p.value)).sort((a, b) => b.value - a.value);
         return `<strong>${esc(items[0]?.name)}</strong>` + rows.map((p) =>
@@ -2685,10 +2711,12 @@ export function researchLines(el, dates, lines, percent = true) {
     }),
     xAxis: categoryAxis(dates, {
       axisLine: { onZero: false, lineStyle: { color: C.border } },
-      axisLabel: { formatter: (v) => v.slice(5), margin: 13, hideOverlap: true },
+      axisLabel: { interval: Math.max(1, Math.ceil(dates.length / Math.max(3, Math.floor(el.clientWidth / 80)))) - 1,
+        formatter: (v) => v.slice(5), color: C.mute, margin: 13, fontSize: 11, hideOverlap: true },
+      splitLine: { show: true, lineStyle: { color: C.grid, width: .7 } },
     }),
     yAxis: valueAxis({
-      splitNumber: 5, splitLine: { lineStyle: { color: C.grid } },
+      position: 'left', splitNumber: 5, splitLine: { lineStyle: { color: C.grid } },
       axisLabel: { color: C.mute, fontSize: 11, margin: 10, formatter: (v) => percent ? `${v}%` : v },
     }),
     series: lines.map(({ name, data, color: hex }, i) => ({
@@ -2696,10 +2724,12 @@ export function researchLines(el, dates, lines, percent = true) {
       lineStyle: { width: percent || !i ? 2 : 1.4, color: hex },
       itemStyle: { color: hex }, emphasis: { focus: 'series' },
       areaStyle: !percent && !i ? { color: areaGradient(hex, .27) } : undefined,
-      markPoint: percent ? {
-        silent: true, symbol: 'circle', symbolSize: 6, label: { show: false },
-        data: [{ coord: [dates.length - 1, data.at(-1)] }],
-      } : undefined,
+      endLabel: {
+        show: true, formatter: name, distance: 6, fontFamily: 'Inter', fontSize: 10,
+        fontWeight: 650, color: '#fff', backgroundColor: hex, borderRadius: 3,
+        padding: [4, 6], textBorderWidth: 0,
+      },
+      labelLayout: { moveOverlap: 'shiftY' },
     })),
   });
 }

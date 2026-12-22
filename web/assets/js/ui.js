@@ -3,6 +3,17 @@ import { esc } from './utils.js';
 export { esc };
 
 const ICONS = {
+  menu: '<path d="M3 5h18M3 12h18M3 19h18"/>',
+  sidebar: '<rect x="2.5" y="3.5" width="19" height="17" rx="2.5"/><path d="M15.5 4v16M18.5 8h.1M18.5 12h.1M18.5 16h.1"/>',
+  candles: '<path d="M5 5v4m0 7v4M12 2v3m0 10v3m7-11v4m0 6v5"/><rect x="3" y="9" width="4" height="7" rx=".5"/><rect x="10" y="5" width="4" height="10" rx=".5"/><rect x="17" y="11" width="4" height="6" rx=".5"/>',
+  crosshair: '<circle cx="12" cy="12" r="7"/><path d="M12 1v7m0 8v7M1 12h7m8 0h7"/>',
+  expand: '<path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/>',
+  draw: '<circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/><path d="m7 17 10-10"/>',
+  level: '<path d="M2 12h8m4 0h8"/><circle cx="12" cy="12" r="2"/>',
+  area: '<path d="M2 19h20M3 14l5-6 5 4 8-9M4 18v-2m4 2v-6m4 6v-3m4 3v-6m4 6V9"/>',
+  ruler: '<path d="M3 16 16 3l5 5L8 21zM7 12l2 2m1-5 2 2m1-5 2 2"/>',
+  undo: '<path d="M9 5 3 11l6 6M4 11h11a6 6 0 0 1 6 6v2"/>',
+  camera: '<rect x="2" y="6" width="20" height="14" rx="3"/><path d="M8 6l1-3h6l1 3"/><circle cx="12" cy="13" r="4"/>',
   radar: '<circle cx="12" cy="12" r="9"/><path d="m12 12 7-7M12 7a5 5 0 1 0 5 5"/><circle cx="12" cy="12" r="1"/>',
   bank: '<path d="m2 9 10-6 10 6H2zm3 3v6m5-6v6m4-6v6m5-6v6M2 21h20"/>',
   currency: '<path d="M3 7h17l-4-4m4 14H3l4 4M6 10l-3-3m14 7 3 3"/>',
@@ -23,7 +34,7 @@ const ICONS = {
   chevronLeft: '<path d="M15 18l-6-6 6-6"/>',
   chevronRight: '<path d="M9 6l6 6-6 6"/>',
   check: '<path d="M4 12.5l5 5L20 6.5"/>',
-  alert: '<path d="M12 3L2.5 20h19L12 3z"/><path d="M12 9v5M12 17.2v.3"/>',
+  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5M12 16v.3"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.3"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
   star: '<path d="M12 3.5l2.7 5.7 6.1.8-4.5 4.3 1.1 6.1-5.4-3-5.4 3 1.1-6.1L3.2 10l6.1-.8z"/>',

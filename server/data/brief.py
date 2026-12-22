@@ -354,6 +354,32 @@ def _closed_bars(history: Point, cutoff: date) -> list[Point]:
     return _points(history.get("bars", []), cutoff, etf=True)
 
 
+def compare_etfs(histories: dict[str, Point], now: datetime) -> Point:
+    """Compare actual ETF closes, retaining the legacy overview keys for API clients."""
+    cutoff = now.date() if now.hour >= 16 else now.date() - timedelta(days=1)
+    values = {}
+    details = {}
+    for key, history in histories.items():
+        rows = _closed_bars(history, cutoff)
+        if len(rows) < 3:
+            continue
+        values[key] = {row["d"]: row["v"] for row in rows}
+        details[key] = {
+            "symbol": history["symbol"],
+            "source": history.get("source"),
+            "basis": history.get("basis"),
+            "stale": bool(history.get("stale")),
+        }
+    common = sorted(set.intersection(*(set(v) for v in values.values())))[-60:] if values else []
+    if len(common) < 3:
+        return {}
+    return {
+        "sparklines": {key: [prices[d] for d in common] for key, prices in values.items()},
+        "trend_dates": common,
+        "trend_details": details,
+    }
+
+
 async def _build(now: datetime) -> Point:
     today = now.date()
     cutoff = today if now.hour >= 16 else today - timedelta(days=1)

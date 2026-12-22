@@ -3,95 +3,6 @@
    Research terminal · shared components
    ============================================================ */
 
-@font-face {
-  font-family: Inter;
-  font-style: normal;
-  font-weight: 100 900;
-  font-display: swap;
-  src: url("../fonts/inter-latin-wght.woff2") format("woff2");
-}
-
-/* GB2312 + 应用内文案子集，保留 wght 可变轴 */
-@font-face {
-  font-family: "Noto Sans SC";
-  font-style: normal;
-  font-weight: 100 900;
-  font-display: swap;
-  src: url("../fonts/noto-sans-sc-wght.woff2") format("woff2");
-}
-
-:root {
-  color-scheme: dark;
-  --bg: #0c1017;
-  --bg-soft: #10151e;
-  --panel: #131a24;
-  --panel-2: #1a2230;
-  --panel-3: #222c3b;
-  --border: rgba(161, 185, 220, 0.145);
-  --border-strong: rgba(160, 180, 209, 0.26);
-  --text: #f0f4fc;
-  --text-dim: #a9b6c9;
-  --text-mute: #91a0b6;
-  --accent: #80abff;
-  --accent-strong: #a3c6ff;
-  --accent-soft: rgba(111, 157, 255, 0.11);
-  --violet: #b49aff;
-  --gold: #efb76a;
-  --up: #32d3a0;
-  --down: #ff7484;
-  --neutral: #efb76a;
-  --radius: 10px;
-  --radius-sm: 7px;
-  --shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
-  --motion: 160ms;
-  --sans: Inter, "Noto Sans SC", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
-  --numeric: Inter, "Noto Sans SC", sans-serif;
-  --series-5: #c084fc;
-  --series-6: #4fd1c5;
-  --chart-text: #e9eefb;
-  --chart-dim: #a9b6c9;
-  --chart-mute: #91a0b6;
-  --chart-border: rgba(126, 160, 214, 0.14);
-  --chart-grid: rgba(126, 160, 214, 0.075);
-  --chart-tooltip-bg: rgba(8, 14, 24, 0.97);
-  --chart-tooltip-border: rgba(126, 160, 214, 0.26);
-  --chart-axis-label-bg: #16243a;
-  --chart-axis-label-text: #cdd8ea;
-  --chart-pointer: rgba(126, 160, 214, 0.35);
-  --chart-tile-text: #f2f6ff;
-  --chart-tile-sub: rgba(240, 246, 255, 0.75);
-  --chart-heat-text: #e9eefb;
-  --chart-heat-mid: #24324a;
-  --chart-heat-low: #ff7484;
-  --chart-heat-high: #80abff;
-  --chart-gap: #070d17;
-  --chart-panel: #131a24;
-  --chart-tooltip-shadow: 0 18px 44px rgba(0, 0, 0, 0.45);
-  /* type scale */
-  --fs-micro: 12px;
-  --fs-2xs: 12px;
-  --fs-xs: 13px;
-  --fs-sm: 13px;
-  --fs-md: 14px;
-  --fs-base: 14px;
-  --fs-lg: 16px;
-  --fs-xl: 18px;
-  --fs-2xl: 22px;
-  --fs-3xl: 24px;
-  --fs-4xl: 26px;
-  --fs-5xl: 26px;
-  --fs-6xl: 34px;
-  --fs-hero: 40px;
-  --fs-display: 46px;
-}
-
-[data-scheme="cn"] {
-  --up: #ff7484;
-  --down: #32d3a0;
-}
-
-
-
 * { box-sizing: border-box; }
 
 html, body { margin: 0; padding: 0; }
@@ -105,7 +16,7 @@ body {
   font-family: var(--sans);
   font-size: var(--fs-base);
   line-height: 1.62;
-  font-feature-settings: "tnum" 1;
+  font-feature-settings: "tnum" 1, "cv11" 1;
   font-variant-numeric: tabular-nums;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -1976,55 +1887,6 @@ a.stock-action { display: inline-flex; align-items: center; gap: 6px; padding: 0
 /* ============================================================
    Light theme
    ============================================================ */
-
-[data-theme="light"] {
-  color-scheme: light;
-  --bg: #f5f6f8;
-  --bg-soft: #eef1f5;
-  --panel: #ffffff;
-  --panel-2: #f8f9fb;
-  --panel-3: #f0f3f7;
-  --border: rgba(19, 43, 78, 0.11);
-  --border-strong: rgba(19, 43, 78, 0.2);
-  --text: #0f1c2f;
-  --text-dim: #44546c;
-  --text-mute: #64748b;
-  --accent: #285fc7;
-  --accent-strong: #18499e;
-  --accent-soft: rgba(42, 93, 199, 0.09);
-  --violet: #5a63cf;
-  --gold: #9a6412;
-  --up: #087953;
-  --down: #d23f4e;
-  --neutral: #9a6412;
-  --shadow: 0 1px 3px rgba(20, 42, 74, 0.05);
-  --series-5: #9b5de5;
-  --series-6: #0f8f83;
-  --chart-text: #16233a;
-  --chart-dim: #44546c;
-  --chart-mute: #5c6d84;
-  --chart-border: rgba(19, 43, 78, 0.16);
-  --chart-grid: rgba(19, 43, 78, 0.08);
-  --chart-tooltip-bg: rgba(255, 255, 255, 0.98);
-  --chart-tooltip-border: rgba(19, 43, 78, 0.16);
-  --chart-axis-label-bg: #e8eef7;
-  --chart-axis-label-text: #3b4b63;
-  --chart-pointer: rgba(19, 43, 78, 0.32);
-  --chart-tile-text: #10243f;
-  --chart-tile-sub: rgba(16, 36, 63, 0.72);
-  --chart-heat-text: #10243f;
-  --chart-heat-mid: #e3e9f2;
-  --chart-heat-low: #f0a1aa;
-  --chart-heat-high: #93cfe4;
-  --chart-gap: #ffffff;
-  --chart-panel: #ffffff;
-  --chart-tooltip-shadow: 0 18px 44px rgba(21, 40, 72, 0.16);
-}
-
-[data-theme="light"][data-scheme="cn"] {
-  --up: #d23f4e;
-  --down: #087953;
-}
 
 [data-theme="light"] ::selection { background: rgba(42, 93, 199, 0.18); color: #0f1c2f; }
 

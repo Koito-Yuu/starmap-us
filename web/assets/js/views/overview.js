@@ -29,6 +29,9 @@ function indexCards(data) {
   return data.indices
     .map((item) => {
       const change = item.change_pct;
+      const info = data.trend_details?.[item.symbol];
+      const basis = { adjusted: '复权', forward_adjusted: '前复权', raw: '未复权' }[info?.basis];
+      const description = info ? [info.symbol, info.source, basis, data.trend_dates.at(-1), info.stale ? '缓存' : ''].filter(Boolean).join(' · ') : '';
       return `
         <article class="index-card" data-index-card="${esc(item.symbol)}">
           <div class="index-head">
@@ -42,7 +45,9 @@ function indexCards(data) {
               <span class="dim">${item.change !== null && item.change !== undefined ? fmtNum(item.change, 2) : ''}</span>
             </span>
           </div>
-          <div class="idx-spark" data-spark="${esc(item.symbol)}"></div>
+          ${info ? `<a class="related-etf" href="#/chart/${encodeURIComponent(info.symbol)}" title="${esc(description)}">
+            <span class="idx-spark" data-spark="${esc(item.symbol)}"></span>
+            <small>${esc(info.symbol)}${info.stale ? ' · 缓存' : ''}</small></a>` : '<small class="no-spark">暂无走势</small>'}
         </article>`;
     })
     .join('');
@@ -173,10 +178,6 @@ export async function mount(root, params, ctx) {
   }
   if (!isActive()) return undefined;
 
-  const sparkLength = Math.max(
-    0,
-    ...Object.values(data.sparklines || {}).map((values) => (Array.isArray(values) ? values.length : 0)),
-  );
   const actions = `<span data-overview-asof>${asOfBadge(data.as_of)}</span>
     <a class="btn primary" href="#/screener">${ui.icon('filter', 14)}智能选股</a>`;
 
@@ -208,7 +209,7 @@ export async function mount(root, params, ctx) {
           <div class="pulse-columns">
             <div class="col-stack">
               <section class="panel">
-                <div class="panel-head"><div class="panel-title">主要指数走势 <span class="sub">近 ${sparkLength || 60} 个交易日 · 起点 100</span></div></div>
+                <div class="panel-head"><div class="panel-title">主要 ETF 走势 <span class="sub" data-trend-window></span></div></div>
                 <div class="panel-body tight"><div class="chart" data-index-chart style="height:258px"></div></div>
               </section>
               <section class="panel">
@@ -266,8 +267,7 @@ export async function mount(root, params, ctx) {
     $('.index-grid', root).innerHTML = indexCards(data);
     $$('[data-spark]', root).forEach((el) => {
       const values = data.sparklines?.[el.dataset.spark];
-      const index = data.indices.find((r) => r.symbol === el.dataset.spark);
-      if (values?.length > 2) charts.sparkline(el, values, index?.change_pct >= 0);
+      if (values?.length > 2) charts.sparkline(el, values, values.at(-1) >= values[0]);
     });
     $('[data-overview-asof]', root).innerHTML = asOfBadge(data.as_of);
     $('[data-warnings]', root).innerHTML = ui.warnBanner(data.warnings || []);
@@ -281,8 +281,13 @@ export async function mount(root, params, ctx) {
     } else if (key === 'structure') {
       const trend = $('[data-index-chart]', root);
       charts.clear(trend);
-      if (Object.keys(data.sparklines || {}).length) charts.normalizedIndexChart(trend, data.sparklines);
-      else trend.innerHTML = ui.emptyState('暂无指数走势');
+      const dates = data.trend_dates || [];
+      const cached = Object.values(data.trend_details || {}).filter((row) => row.stale).map((row) => row.symbol);
+      $('[data-trend-window]', root).textContent = dates.length
+        ? `${dates[0]} — ${dates.at(-1)} · ${dates.length} 个共同交易日 · 起点 100${cached.length ? ' · 缓存 ' + cached.join('、') : ''}` : '';
+      if (!charts.normalizedEtfChart(trend, data.sparklines, dates, data.trend_details)) {
+        trend.innerHTML = ui.emptyState('暂无 ETF 走势', '等待有效日线和共同交易日。');
+      }
       charts.clear($('[data-breadth]', root));
       $('[data-distribution]', root).innerHTML = breadthBlock(data);
       const gauge = $('[data-breadth]', root);

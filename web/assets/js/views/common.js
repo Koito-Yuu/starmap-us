@@ -3,11 +3,11 @@ import { emptyState, icon } from '../ui.js';
 
 export const briefLink = '<a class="btn small" href="#/brief">跨资产晨报</a>';
 
-export function viewHead({ eyebrow = '', title = '', sub = '', actions = '' }) {
+export function viewHead({ title = '', sub = '', actions = '' }) {
   return `
     <div class="view-head">
       <div>
-        <h2>${esc(title)}${eyebrow ? `<span class="head-label">${esc(eyebrow)}</span>` : ''}</h2>
+        <h2>${esc(title)}</h2>
         ${sub ? `<p class="sub">${esc(sub)}</p>` : ''}
       </div>
       ${actions ? `<div class="head-actions">${actions}</div>` : ''}

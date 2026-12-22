@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Query
 
 from server.config import CACHE_DIR, MACRO_SERIES
-from server.data import eastmoney, fred, nasdaq, tencent, yahoo
+from server.data import brief, eastmoney, fred, hub, nasdaq, tencent, yahoo
 from server.data.cache import JsonCache
 from server.data.clock import is_market_open
 
@@ -120,11 +120,21 @@ async def _earnings_calendar() -> list[dict[str, Any]]:
         return cached if cached is not None else []
 
 
+async def _etf_trends(warnings: list[str]) -> dict[str, Any]:
+    # The overview keys identify quote cards. The related funds have their own identities.
+    funds = {"SPX": "SPY", "COMP": "QQQ", "DJIA": "DIA", "IWM": "IWM"}
+    histories = await asyncio.gather(*(
+        safe(hub.daily_history(code, 80), {}, f"{code} 日线", warnings, timeout=7)
+        for code in funds.values()
+    ))
+    return brief.compare_etfs(dict(zip(funds, histories)), datetime.now(ET))
+
+
 async def _build_overview(universe_limit: int) -> dict[str, Any]:
     warnings: list[str] = []
-    indices, sparklines, sectors, universe_data, movers, news, earnings, macro = await asyncio.gather(
+    indices, trends, sectors, universe_data, movers, news, earnings, macro = await asyncio.gather(
         safe(eastmoney.indices(), [], "指数行情", warnings, timeout=6),
-        safe(eastmoney.index_trends(), {}, "指数走势", warnings, timeout=9),
+        safe(_etf_trends(warnings), {}, "ETF 走势", warnings, timeout=9),
         safe(eastmoney.sector_performance(), [], "板块表现", warnings, timeout=7),
         _universe_snapshot(universe_limit, warnings),
         safe(eastmoney.movers(), {"gainers": [], "losers": [], "active": []}, "异动榜", warnings, timeout=7),
@@ -138,7 +148,9 @@ async def _build_overview(universe_limit: int) -> dict[str, Any]:
         "as_of": datetime.now(ET).isoformat(timespec="seconds"),
         "status": eastmoney.market_status(),
         "indices": indices,
-        "sparklines": sparklines,
+        "sparklines": trends.get("sparklines", {}),
+        "trend_dates": trends.get("trend_dates", []),
+        "trend_details": trends.get("trend_details", {}),
         "sectors": sectors,
         "breadth": _breadth(items),
         "heatmap": heatmap,
@@ -160,7 +172,7 @@ async def _build_overview(universe_limit: int) -> dict[str, Any]:
 async def overview(universe_limit: int = Query(3000, ge=300, le=4000)) -> dict[str, Any]:
     # 磁盘持久化 + SWR：重启后仍能立即返回上一次完整快照，再后台重建。
     return await cache.get_swr(
-        f"market:overview:v3:{universe_limit}",
+        f"market:overview:v4:{universe_limit}",
         _overview_ttl(),
         lambda: _build_overview(universe_limit),
         persist=True,

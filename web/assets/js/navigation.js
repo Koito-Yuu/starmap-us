@@ -6,8 +6,9 @@ import { debounce } from './utils.js';
 const sections = [
   ['市场研究', [
     ['brief', '跨资产晨报', 'grid', '晨报', 'brief'],
+    ['chart', '专业图表', 'candles', '图表', 'chart k线 画线'],
     ['overview', '市场总览', 'globe', '市场', 'overview'],
-    ['signals', '市场信号', 'activity', '信号', 'signals vix'],
+    ['signals', '市场信号', 'activity', '', 'signals vix'],
     ['macro', '宏观研究', 'layers', '', 'macro fomc cpi'],
   ]],
   ['深度专题', [
@@ -29,69 +30,91 @@ function link([name, label, glyph, short], compact = false) {
     ${icon(glyph, 19)}<span>${compact ? short : label}</span></a>`;
 }
 
-export function setupNav(navigate, resize) {
+export function setupNav(navigate) {
   const html = document.documentElement;
   const sidebar = document.getElementById('sidebar');
-  const menu = document.getElementById('sidebar-collapse');
+  const menu = document.getElementById('all-nav');
   const shell = document.querySelector('.shell');
-  const mobile = matchMedia('(max-width: 960px)');
   const help = document.querySelector('.shortcut-dialog');
+  const mask = document.getElementById('nav-mask');
+  menu.innerHTML = icon('menu', 21);
+  document.getElementById('nav-close').innerHTML = icon('x', 21);
   document.getElementById('primary-nav').innerHTML = sections.map(([title, items]) =>
     `<div><h2>${title}</h2>${items.map((row) => link(row)).join('')}</div>`).join('');
   document.getElementById('dock').innerHTML = pages.filter((p) => p[3]).map((p) => link(p, true)).join('')
-    + `<button id="more-nav" type="button" aria-controls="sidebar">${icon('sliders', 19)}更多</button>`;
+    + `<button id="more-nav" type="button" aria-controls="sidebar">${icon('grid', 19)}更多</button>`;
   const more = document.getElementById('more-nav');
-  const collapsed = (small) => {
-    html.dataset.sidebar = small ? 'collapsed' : 'expanded';
-    const expanded = mobile.matches ? shell.inert : !small;
-    const label = expanded ? '收起侧栏' : '展开侧栏';
-    menu.setAttribute('aria-expanded', String(expanded));
-    menu.setAttribute('aria-label', label);
-    menu.title = label;
-    more.setAttribute('aria-expanded', String(shell.inert));
+  const top = document.getElementById('workspace-nav');
+  const groups = [
+    ['晨报', 'brief'], ['市场', 'overview', 'signals'], ['图表', 'chart'],
+    ['研究', 'macro', 'capital', 'liquidity', 'fund'],
+    ['选股器', 'screener'], ['工具', 'watchlist', 'compare', 'portfolio'],
+  ];
+  top.innerHTML = groups.map(([title, key, ...items]) => items.length
+    ? `<div class="menu-group"><button type="button" aria-expanded="false" aria-controls="drop-${key}">${title}${icon('chevronDown', 14)}</button>
+      <div id="drop-${key}" hidden>${[key, ...items].map((name) => link(pages.find((p) => p[0] === name))).join('')}</div></div>`
+    : `<a data-nav="${key}" href="#/${key}">${title}</a>`).join('');
+  const closeMenus = (except = null) => {
+    for (const button of top.querySelectorAll('button')) {
+      if (button === except) continue;
+      button.setAttribute('aria-expanded', 'false');
+      button.nextElementSibling.hidden = true;
+    }
   };
-  const drawer = (open) => {
+  top.onclick = (e) => {
+    const button = e.target.closest('button');
+    closeMenus(button);
+    if (button) {
+      const open = button.nextElementSibling.hidden;
+      button.nextElementSibling.hidden = !open;
+      button.setAttribute('aria-expanded', String(open));
+    }
+  };
+  document.addEventListener('pointerdown', (e) => { if (!top.contains(e.target)) closeMenus(); });
+  top.onfocusout = (e) => { if (!top.contains(e.relatedTarget)) closeMenus(); };
+  let opener = menu;
+  const drawer = (open, trigger) => {
+    if (trigger) opener = trigger;
     html.classList.toggle('nav-open', open);
+    sidebar.hidden = mask.hidden = !open;
     shell.inert = open;
-    collapsed(store.sidebar().collapsed);
+    for (const b of [menu, more]) b.setAttribute('aria-expanded', String(open));
     if (open) (sidebar.querySelector('.active') || sidebar.querySelector('a')).focus();
+    else if (trigger !== menu) opener.focus({ preventScroll: true });
   };
-  drawer(false);
-  menu.addEventListener('click', () => {
-    if (mobile.matches) return drawer(true);
-    const small = html.dataset.sidebar !== 'collapsed';
-    collapsed(small);
-    store.setSidebarPref('collapsed', small);
-    resize();
-  });
-  more.onclick = () => drawer(true);
-  document.getElementById('nav-mask').onclick = () => drawer(false);
-  sidebar.addEventListener('click', (event) => {
-    if (shell.inert && event.target.closest('a, button')) drawer(false);
-  });
+  drawer(false, menu);
+  menu.onclick = () => drawer(true, menu);
+  more.onclick = () => drawer(true, more);
+  mask.onclick = () => drawer(false);
+  sidebar.onclick = (e) => { if (e.target.closest('a, button')) drawer(false); };
   document.getElementById('shortcuts').onclick = () => help.showModal();
   document.querySelector('.skip-link').onclick = (event) => {
     event.preventDefault();
     document.getElementById('view-root').focus();
   };
-  mobile.addEventListener('change', () => drawer(false));
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && shell.inert) {
-      drawer(false);
-      menu.focus();
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && shell.inert) return drawer(false);
+    if (e.key === 'Escape' && top.querySelector('button[aria-expanded=true]')) {
+      top.querySelector('button[aria-expanded=true]').focus();
+      closeMenus();
+      return;
     }
-    if (event.key === '?' && !event.target.closest('input,textarea,select,[contenteditable]') &&
+    if (e.key === '?' && !e.target.closest('input,textarea,select,[contenteditable]') &&
         !document.querySelector('dialog[open]')) help.showModal();
   });
   setupSearch(navigate);
-  return (name) => {
+  return (name, symbol) => {
     if (shell.inert) drawer(false);
-    document.querySelectorAll('[data-nav]').forEach((el) => {
+    closeMenus();
+    document.querySelectorAll('a[data-nav]').forEach((el) => {
       const active = el.dataset.nav === name;
       el.classList.toggle('active', active);
       if (active) el.setAttribute('aria-current', 'page');
       else el.removeAttribute('aria-current');
+      if (el.dataset.nav === 'chart' && symbol) el.href = '#/chart/' + encodeURIComponent(symbol);
     });
+    for (const [i, [, ...keys]] of groups.entries()) top.children[i].classList.toggle('active', keys.includes(name));
+    more.classList.toggle('active', !document.querySelector('#dock a.active'));
   };
 }
 
@@ -116,7 +139,9 @@ function setupSearch(go) {
     input.value = '';
     close();
     input.blur();
-    go(target);
+    if (!target.startsWith('#') && !/^[A-Z][A-Z0-9.-]{0,14}$/.test(target)) return;
+    go(!target.startsWith('#') && document.documentElement.dataset.view === 'chart'
+      ? '#/chart/' + encodeURIComponent(target) : target);
   };
   const paint = (rows, message = '') => {
     entries = rows;
@@ -185,10 +210,11 @@ function setupSearch(go) {
   input.addEventListener('blur', close);
   document.addEventListener('pointerdown', (event) => { if (!box.contains(event.target)) close(); });
   document.addEventListener('keydown', (event) => {
-    if (document.querySelector('dialog[open]') || document.querySelector('.shell').inert) return;
+    if (document.querySelector('dialog[open]') || document.querySelector('.shell').inert || input.closest('[inert]')) return;
     const editing = event.target.closest('input,select,textarea,[contenteditable]');
     if ((event.key === '/' && !editing) || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k')) {
       event.preventDefault();
+      if (document.documentElement.classList.contains('focus-mode')) document.querySelector('.leave-focus').click();
       input.focus();
       input.select();
     }

@@ -1,3 +1,4 @@
+import { mark } from '../quotes.js';
 import { api } from '../api.js';
 import { store } from '../store.js';
 import * as ui from '../ui.js';
@@ -51,7 +52,7 @@ function emptyResults() {
   return `<section class="panel">${ui.emptyState(
     '从一个组合假设开始',
     '选择股票、设置目标权重，保存组合并运行历史回测。回测不含交易成本与税务。',
-    `<button type="button" class="btn small" data-pf-sample-inline>${ui.icon('play', 13)}载入示例组合</button>`,
+    `<button type="button" class="btn small" data-pf-sample-inline>${ui.icon('plus', 13)}载入示例组合</button>`,
   )}</section>`;
 }
 
@@ -116,7 +117,7 @@ export async function mount(root, params, ctx) {
         <div class="panel-head">
           <div class="panel-title">组合构建 <span class="sub">最多 20 只 · 目标权重自动归一</span></div>
           <div class="panel-actions">
-            <button type="button" class="btn small ghost" data-pf-sample>${ui.icon('play', 13)}载入示例</button>
+            <button type="button" class="btn small ghost" data-pf-sample>${ui.icon('plus', 13)}载入示例</button>
             <button type="button" class="btn small ghost" data-pf-new>新建</button>
           </div>
         </div>
@@ -127,6 +128,7 @@ export async function mount(root, params, ctx) {
                 <div class="pf-add-box">${ui.icon('search', 14)}<input type="text" maxlength="12" placeholder="输入股票代码，如 AAPL" autocomplete="off" spellcheck="false" data-pf-symbol-input aria-label="添加股票代码"></div>
                 <button class="btn small" type="submit">${ui.icon('plus', 13)}添加股票</button>
               </form>
+              <div class="pf-preview" data-pf-preview hidden></div>
               <div class="pf-holdings-head"><span>标的</span><span>目标权重</span><span>归一后</span><span></span></div>
               <div class="pf-holding-list" data-pf-holdings></div>
               <div class="pf-weight-summary"><span data-pf-total>权重合计 0%</span><span data-pf-normalized-hint></span><button type="button" class="btn small ghost" data-pf-equal>等权</button></div>
@@ -236,19 +238,38 @@ export async function mount(root, params, ctx) {
     paintRunButton();
   }
 
+  function showAllocation(items) {
+    const preview = $('[data-pf-preview]', root);
+    preview.hidden = !items.length;
+    if (preview.hidden) return;
+    const colors = charts.palette();
+    const largest = items.reduce((a, b) => a.normalized > b.normalized ? a : b);
+    const effective = 1 / items.reduce((n, row) => n + (row.normalized / 100) ** 2, 0);
+    preview.innerHTML = `<div><b>目标配置 · ${items.length} 只</b>
+      <span title="以归一权重平方和的倒数度量集中度">有效持仓 ${fmtNum(effective, 1)} 只</span></div>
+      <div class="allocation-track" role="img" aria-label="归一后的目标权重">${items.map((row, i) =>
+        `<i title="${esc(row.symbol)} · ${fmtNum(row.normalized, 1)}%" style="width:${row.normalized}%;background:${colors[i % colors.length]}">${row.normalized >= 18 ? esc(row.symbol) : ''}</i>`).join('')}</div>
+      <small>最大权重　${esc(largest.symbol)}　${fmtNum(largest.normalized, 1)}%</small>`;
+  }
+
   function renderHoldings() {
     if (!state.holdings.length) {
-      holdingList.innerHTML = `<div class="pf-empty-holdings"><span>组合还是空的</span><small>输入代码添加第一只股票，或载入示例组合。</small></div>`;
+      const list = store.watchlist().filter(validSymbol).slice(0, 8);
+      holdingList.innerHTML = `<div class="pf-empty-holdings"><span>${list.length ? '从自选表添加' : '添加第一只股票'}</span>
+        ${list.length ? `<div class="pf-quick">${list.map((symbol) =>
+          `<button type="button" data-add-watch="${esc(symbol)}">${mark(symbol)}${esc(symbol)} ${ui.icon('plus', 14)}</button>`).join('')}</div>` :
+          '<small>输入代码，或载入示例组合。</small>'}</div>`;
     } else {
       const normalized = normalizedHoldings(state.holdings);
       holdingList.innerHTML = state.holdings.map((item, index) => `
         <div class="pf-holding-row" data-pf-index="${index}">
-          <div class="pf-holding-symbol"><span>${esc(item.symbol)}</span><small>${index === 0 ? '主标的' : '成分'}</small></div>
+          <a class="pf-holding-symbol" href="#/chart/${encodeURIComponent(item.symbol)}" title="专业图表"><span>${esc(item.symbol)}</span></a>
           <label class="pf-weight-input"><input type="number" min="0.01" max="10000" step="0.1" value="${esc(String(item.weight))}" data-pf-weight="${index}" aria-label="${esc(item.symbol)} 目标权重"><span>%</span></label>
           <span class="pf-normalized">${fmtNum(normalized[index]?.normalized, 1)}%</span>
           <button type="button" class="pf-remove" data-pf-remove="${index}" title="移除 ${esc(item.symbol)}" aria-label="移除 ${esc(item.symbol)}">${ui.icon('x', 12)}</button>
         </div>`).join('');
     }
+    showAllocation(normalizedHoldings(state.holdings));
     const total = weightTotal(state.holdings);
     const hint = $('[data-pf-normalized-hint]', root);
     $('[data-pf-total]', root).textContent = `权重合计 ${fmtNum(total, 1)}%`;
@@ -258,6 +279,7 @@ export async function mount(root, params, ctx) {
 
   function updateWeightPreview() {
     const normalized = normalizedHoldings(state.holdings);
+    showAllocation(normalized);
     $$('[data-pf-index]', holdingList).forEach((row) => {
       const index = Number(row.dataset.pfIndex);
       const cell = $('.pf-normalized', row);
@@ -867,6 +889,8 @@ export async function mount(root, params, ctx) {
   });
 
   holdingList.addEventListener('click', (event) => {
+    const add = event.target.closest('[data-add-watch]');
+    if (add) return addSymbol(add.dataset.addWatch);
     const remove = event.target.closest('[data-pf-remove]');
     if (!remove || state.busy) return;
     state.holdings.splice(Number(remove.dataset.pfRemove), 1);

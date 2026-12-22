@@ -1,3 +1,4 @@
+import { mark } from '../quotes.js';
 import { api } from '../api.js';
 import { store } from '../store.js';
 import * as ui from '../ui.js';
@@ -646,7 +647,7 @@ export async function mount(root, params, ctx) {
         <div class="stock-head-top">
           <div class="stock-id">
             <div class="stock-title-line">
-              <h1>${esc(symbol)}</h1>
+              ${mark(symbol)}<h1>${esc(symbol)}</h1>
               ${name ? `<span class="stock-cn-name">${esc(name)}</span>` : ''}
               <span class="badge">${esc(quote.exchange || 'US')}</span>
               <span class="pill info">${esc(quote.kind || '股票')}</span>
@@ -658,6 +659,7 @@ export async function mount(root, params, ctx) {
             </div>
           </div>
           <div class="stock-actions">
+            <a class="btn primary small stock-action" href="#/chart/${encodeURIComponent(symbol)}" aria-label="专业图表" title="专业图表">${ui.icon('candles', 16)}<span class="action-label">专业图表</span></a>
             <button class="star-btn stock-action ${watched ? 'on' : ''}" type="button" data-star aria-label="${watched ? '已自选' : '加入自选'}" title="${watched ? '已自选' : '加入自选'}">
               ${ui.starIcon(watched, 14)}<span class="action-label">${watched ? '已自选' : '加入自选'}</span>
             </button>
@@ -680,15 +682,13 @@ export async function mount(root, params, ctx) {
         </div>
       </div>
 
-      ${priceStats}
-
       <div class="section-holder stock-sections">
       <div class="section-tabs" data-sections role="group" aria-label="公司研究"></div>
       <div data-section="price" data-label="行情与技术">
       <div class="stock-main-grid">
         <section class="panel technical-panel">
           <div class="panel-head">
-            <div class="panel-title">技术分析 <span class="sub">价格结构 · 趋势强度 · 量价关系</span></div>
+            <div class="panel-title">技术图表</div>
             <div class="panel-actions" data-range-buttons title="快捷键 1–9 / 0 依次切换 1D–MAX">
               <div class="seg">
                 ${RANGES.map((range) => `<button type="button" data-range="${range}" class="${range === '1Y' ? 'active' : ''}">${range}</button>`).join('')}
@@ -737,6 +737,7 @@ export async function mount(root, params, ctx) {
           ${technicalGuide(chartPrefs.params)}
         </section>
       </div>
+      ${priceStats}
 
       </div>
       <div data-section="financials" data-label="财务与现金流">
@@ -1322,7 +1323,10 @@ export async function mount(root, params, ctx) {
       ui.toast('图表尚未加载完成，暂时无法导出', 'info', 1800);
       return;
     }
-    const ok = charts.exportPNG(chartEl, `${symbol}-${chartRange}.png`);
+    const ok = charts.exportPNG(chartEl, `${symbol}-${chartRange}.png`, {
+      title: `${symbol} · 技术分析 · ${chartRange}`,
+      detail: [chartPayload.source, chartPayload.bars?.at(-1)?.t, chartPayload.degraded ? '缓存' : ''].filter(Boolean).join(' · '),
+    });
     ui.toast(ok ? '图表已导出为 PNG' : '导出失败，请稍后重试', ok ? 'success' : 'error', 2000);
   });
 

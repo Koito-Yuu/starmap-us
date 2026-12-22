@@ -1,45 +1,74 @@
-<!doctype html>
-<html lang="zh-CN" data-theme="dark">
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-scheme="us">
 <head>
-  <meta charset="utf-8">
+  <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0c1017">
-  <meta name="description" content="星图美股投研终端，从五类资产的相对走势，追踪到融资条件、市场宽度及公司现金流。">
-  <title>星图 STARMAP · 美股投研终端</title>
-  <link rel="icon" href="assets/star.svg">
-  <link rel="stylesheet" href="assets/css/app.css">
-  <link rel="stylesheet" href="assets/css/shell.css">
-  <link rel="stylesheet" href="assets/css/desk.css">
+  <meta name="theme-color" content="#080a10">
+  <title>Starmap 星图 · 美股与宏观研究</title>
+  <link rel="icon" href="assets/starmap.svg">
+  <link rel="preload" href="assets/fonts/inter-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/noto-sans-sc-wght.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="assets/css/foundation.css">
   <link rel="stylesheet" href="assets/css/landing.css">
   <script defer src="assets/vendor/echarts.min.js"></script>
   <script type="module" src="assets/js/landing.js"></script>
 </head>
-<body class="landing">
+<body>
   <header>
-    <a class="logo" href="/app" aria-label="星图研究首页"><img src="assets/star.svg" width="34" height="34" alt=""><strong>星图</strong><span>STARMAP</span></a>
-    <nav><a href="/app#/overview">市场总览</a><a href="/app#/signals">市场信号</a><a href="/app#/macro">宏观研究</a></nav>
-    <a class="btn" href="/app#/watchlist">我的自选</a>
+    <div class="wrap">
+      <a class="brand" href="/" aria-label="星图首页"><img src="assets/starmap.svg" alt="">Starmap</a>
+      <nav aria-label="快捷导航">
+        <a href="/app#/brief">跨资产晨报</a><a href="/app#/overview">市场</a>
+        <a href="/app#/chart/AAPL">图表</a><a href="/app#/macro">宏观</a><a href="/app#/screener">选股器</a>
+      </nav>
+      <a class="open" href="/app">进入终端 <span aria-hidden="true">↗</span></a>
+    </div>
   </header>
   <main>
-    <div class="intro">
-      <div class="intro-copy">
-        <div>STARMAP &nbsp; / &nbsp; 美股投研终端</div>
-        <h1>从跨资产走势<br>读懂美股<span>。</span></h1>
-        <p>对照股、债、汇、黄金与比特币的表现，追踪资金面和信用变化，回到公司财报验证判断。</p>
-        <a href="/app" class="btn primary">进入跨资产晨报 <span aria-hidden="true">→</span></a>
+    <div class="night">
+      <div class="wrap">
+        <div class="stage">
+          <section class="intro">
+            <div class="kicker">星图　/　STARMAP</div>
+            <h1>美股与宏观<br>研究终端<span>.</span></h1>
+            <form id="lookup" role="search">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+              <input name="symbol" autocomplete="off" aria-label="输入美股或 ETF 代码打开图表" required maxlength="12" placeholder="输入股票或 ETF 代码" spellcheck="false">
+              <button type="submit" aria-label="打开专业图表">→</button>
+            </form>
+            <div class="quick">快捷图表 <a href="/app#/chart/AAPL">AAPL</a><a href="/app#/chart/NVDA">NVDA</a><a href="/app#/chart/QQQ">QQQ</a></div>
+          </section>
+          <section class="hero" aria-label="市场走势">
+            <div class="caption">
+              <a id="asset" href="/app#/brief">跨资产晨报 ↗</a>
+              <div id="periods" role="group" aria-label="观察窗口">
+                <button data-window="20">20 期</button><button data-window="60">60 期</button><button data-window="120" aria-pressed="true">120 期</button>
+              </div>
+            </div>
+            <div id="price" aria-live="polite">读取行情中…</div>
+            <div id="preview-chart" role="img" aria-label="资产价格走势"></div>
+            <div id="interval"></div>
+          </section>
+        </div>
+        <div id="preview-data" role="group" aria-label="切换资产"></div>
       </div>
-      <section class="panel preview">
-        <div class="desk-title"><h3>跨资产表现</h3><span id="interval"></span></div>
-        <div id="preview-chart" class="chart" aria-label="各资产共同观测区间回报"></div>
-        <div id="preview-data" aria-live="polite">正在对齐共同交易日…</div>
-      </section>
     </div>
-    <nav class="destinations" aria-label="研究入口">
-      <a href="/app#/liquidity"><span>01　流动性传导 <b>↗</b></span>分解净流动性和美元变化，核对各档信用利差。</a>
-      <a href="/app#/capital"><span>02　AI 资本开支 <b>↗</b></span>比较七家科技公司的投资强度、自由现金流与股东回报。</a>
-      <a href="/app#/screener"><span>03　智能选股 <b>↗</b></span>按估值、动量和行业筛选，加入自选或构建组合。</a>
-    </nav>
+    <div class="wrap explore" data-theme="light">
+      <section>
+        <h2><a href="/app#/overview">市值热力图 <span>↗</span></a></h2>
+        <p>美股市值前 50 · 面积代表市值，颜色代表涨跌幅</p>
+        <div id="map" role="img" aria-label="美股市值热力图">正在读取市场快照…</div>
+      </section>
+      <nav aria-label="研究工作台">
+        <h2>研究工作台</h2>
+        <a href="/app#/brief">跨资产晨报<small>五类资产、背离监测与事件日历</small></a>
+        <a href="/app#/signals">市场信号<small>波动率、信用利差、市场宽度与轮动</small></a>
+        <a href="/app#/liquidity">流动性传导<small>美联储资产负债表与美元融资</small></a>
+        <a href="/app#/capital">AI 资本开支<small>七家科技公司的资本开支与现金流</small></a>
+        <a href="/app#/portfolio">组合回测<small>比较基准收益、回撤与风险贡献</small></a>
+      </nav>
+    </div>
   </main>
-  <footer>星图 STARMAP · 公开数据可能延迟，仅供研究。</footer>
+  <footer class="wrap">Starmap 星图　·　公开数据可能延迟，仅供研究</footer>
 </body>
 </html>

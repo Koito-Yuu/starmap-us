@@ -98,7 +98,7 @@ function macroCard(config, card, data) {
   const delta = signed(current.delta, digits, deltaSuffix);
   const deltaLabel = config.id === 'DFEDTARU' ? `中值${current.delta_label || '较上期'}` : current.delta_label || '较上期';
   return `<button type="button" class="macro-card" title="${esc(detail)}" data-macro-card="${esc(config.id)}" aria-expanded="false" aria-controls="macro-card-drawer">
-    <span class="mc-chevron" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span>
+    <span class="mc-chevron" aria-hidden="true"></span>
     <span class="mc-top"><span class="mc-label">${esc(config.label)}</span><span class="mc-frequency">${esc(config.frequency)}</span></span>
     <span class="mc-value">${esc(value)}${unit ? `<small>${esc(unit)}</small>` : ''}</span>
     <span class="mc-detail">${esc(detail)}</span>

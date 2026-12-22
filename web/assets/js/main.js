@@ -4,6 +4,8 @@ import * as ui from './ui.js';
 import * as charts from './charts.js';
 import { debounce, fmtDate, nowET, todayCn } from './utils.js';
 import { setupNav } from './navigation.js';
+import { setupQuotes } from './quotes.js';
+import * as chart from './views/chart.js';
 import * as brief from './views/brief.js';
 import { capital, liquidity } from './views/topics.js';
 import * as overview from './views/overview.js';
@@ -16,9 +18,10 @@ import * as portfolio from './views/portfolio.js';
 import * as macro from './views/macro.js';
 import * as fund from './views/fund.js';
 
-const routes = { brief, capital, liquidity, overview, signals, stock, screener, watchlist, compare, portfolio, macro, fund };
+const routes = { chart, brief, capital, liquidity, overview, signals, stock, screener, watchlist, compare, portfolio, macro, fund };
 const root = document.getElementById('view-root');
-const selectNav = setupNav(go, charts.resizeAll);
+const selectNav = setupNav(go);
+const board = setupQuotes(go);
 
 let currentCleanup = null;
 let currentAbort = null;
@@ -38,7 +41,7 @@ function applyTheme(theme) {
     button.title = theme === 'dark' ? '切换为亮色模式' : '切换为暗色模式';
   }
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', theme === 'dark' ? '#0c1017' : '#f5f6f8');
+  if (meta) meta.setAttribute('content', theme === 'dark' ? '#101114' : '#ffffff');
 }
 
 function parseRoute() {
@@ -47,6 +50,10 @@ function parseRoute() {
   const parts = pathPart.split('/').filter(Boolean);
   const query = new URLSearchParams(queryPart || '');
   const queryParams = Object.fromEntries(query.entries());
+  if (parts[0] === 'chart') {
+    const symbol = /^[A-Z][A-Z0-9.-]{0,14}$/i.test(parts[1] || '') ? parts[1].toUpperCase() : board.symbol();
+    return { name: 'chart', params: { ...queryParams, query, symbol } };
+  }
   if (parts[0] === 'stock' && parts[1]) {
     return {
       name: 'stock',
@@ -109,10 +116,11 @@ async function renderRoute() {
   currentAbort = controller;
 
   const meta = view.meta || {};
-  const symbol = route.name === 'stock' ? route.params.symbol : route.name === 'fund' ? route.params.ticker : '';
+  const symbol = route.params.symbol || route.params.ticker || '';
   const title = symbol || meta.title || '星图';
   document.title = `${title} · 星图 STARMAP`;
-  selectNav(route.name);
+  board.route(route.name, symbol);
+  selectNav(route.name, board.symbol());
 
   const viewRoot = document.createElement('div');
   viewRoot.innerHTML = genericSkeleton();
@@ -195,6 +203,7 @@ function setupControls() {
   refreshButton?.addEventListener('click', async () => {
     refreshButton.classList.add('is-spinning');
     api.clearCache();
+    board.refresh();
     await renderRoute();
     setTimeout(() => refreshButton.classList.remove('is-spinning'), 500);
     ui.toast('已请求最新数据', 'info', 1800);

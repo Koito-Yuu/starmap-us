@@ -1,0 +1,81 @@
+/* Chart room */
+[data-view=chart] .shell .main { max-width: none; padding: 0; }
+[data-view=chart] .app-footer { display: none; }
+.chart-room { height: calc(100dvh - var(--bar)); min-height: 480px; display: flex; flex-direction: column; background: var(--panel); position: relative; }
+.room-top, .room-group, .draw-tools, .room-footer, .spans, .room-top a, .room-top button,
+.room-tool, .studies-menu label, .studies-menu a, .room-ohlc, .room-ma { display: flex; align-items: center; }
+.room-top { flex: none; height: 48px; border-bottom: 1px solid var(--border); padding: 0 10px; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.room-group, .room-top > *, .room-footer > * { flex: none; gap: 3px; }
+.room-group { border-inline-start: 1px solid var(--border-strong); padding-left: 8px; margin-left: 5px; }
+.room-top button, .room-tool, .spans button, .room-footer button { padding: 0 9px; display: inline-flex; align-items: center; justify-content: center; font: 530 13px/1 var(--numeric); background: none; border: none; border-radius: 5px; color: var(--text-dim); min-width: 31px; height: 33px; }
+.chart-room .room-tool { padding: 0 7px; gap: 5px; }
+.chart-room button:hover, .room-top a:hover, .studies-menu label:hover { background: var(--panel-2); }
+.chart-room button:is([aria-pressed=true],[aria-expanded=true]) { background: var(--accent-soft); color: var(--accent); }
+.chart-room button.watched { color: var(--gold); background: transparent; }
+.chart-room button:disabled { opacity: .33; cursor: default; }
+.room-top .room-symbol { font: 680 15px/1 var(--numeric); gap: 8px; color: var(--text); }
+.room-symbol svg { color: var(--text-mute); }
+.room-profile { margin-left: auto; padding: 6px 10px; border-radius: 6px; gap: 6px; font-size: 13px; }
+.room-layout { flex: 1; min-height: 0; display: flex; }
+.draw-tools { flex-direction: column; flex: none; width: 49px; gap: 9px; padding: 12px 4px; border-right: 1px solid var(--border); }
+.draw-tools .room-tool { width: 36px; height: 36px; }
+.draw-tools svg { width: 21px; height: 21px; }
+.draw-tools hr { width: 65%; border: 0; border-top: 1px solid var(--border); margin: 2px 0; }
+.room-main { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.room-legend { display: flex; align-items: baseline; flex-wrap: wrap; padding: 15px 16px 0; gap: 5px 18px; line-height: 1.5; }
+.room-name { font-weight: 530; font-size: 14px; }
+.room-name b { font: 670 17px var(--numeric); }
+.room-name small { color: var(--text-mute); margin-left: 6px; font-weight: 450; }
+.room-ohlc, .room-ma { font: 430 12.5px/1.5 var(--numeric); gap: 5px 12px; color: var(--text-mute); flex-wrap: wrap; }
+.room-ohlc b, .room-ma b { font-weight: 550; }
+.room-ma { flex-basis: 100%; font-size: 12px; }
+.plot-wrap { flex: 1; min-height: 0; position: relative; }
+.room-plot, .draw-layer { position: absolute; inset: 0; }
+.room-plot { touch-action: pan-y; }
+.draw-layer { cursor: crosshair; z-index: 1; touch-action: none; }
+.draw-hint { position: absolute; left: 50%; bottom: 43px; transform: translateX(-50%); padding: 5px 14px; font-size: 13px; border-radius: 4px; background: var(--text); color: var(--panel); pointer-events: none; z-index: 2; white-space: nowrap; }
+.room-footer { padding: 0 10px; height: 42px; gap: 5px; border-top: 1px solid var(--border); }
+.room-footer small { margin-left: auto; color: var(--text-mute); font: 440 12px var(--numeric); }
+.room-footer button { font-size: 12px; height: 29px; }
+.studies-menu { position: absolute; z-index: 41; padding: 6px; top: 45px; width: 216px; box-shadow: var(--chart-tooltip-shadow); border: 1px solid var(--border); border-radius: 8px; background: var(--panel); font-size: 13px; }
+.studies-menu label, .studies-menu a { gap: 9px; padding: 9px; cursor: pointer; border-radius: 5px; }
+.studies-menu label input { accent-color: var(--accent); width: 15px; height: 15px; }
+.studies-menu i { width: 10px; height: 3px; }
+.studies-menu a { border-top: 1px solid var(--border); }
+.compact-actions { display: none; }
+@media (max-width: 558px) {
+  .room-top :is(.room-profile,[data-chart-save],[data-focus-mode]) { display: none; }
+  .room-top [data-studies] { margin-left: auto; }
+  .compact-actions { display: grid; }
+  .compact-actions .room-tool { justify-content: flex-start; font-size: 13px; gap: 10px; height: 38px; }
+}
+@media (max-width: 360px) {
+  .room-top .room-tool { padding-inline: 4px; min-width: 27px; }
+  .room-top .room-group button { padding-inline: 4px; min-width: 25px; }
+  .room-top .room-symbol svg { display: none; }
+}
+@media (max-width: 990px) {
+  .chart-room { height: calc(100dvh - var(--bar) - 57px - env(safe-area-inset-bottom)); }
+  .focus-mode .chart-room { height: 100dvh; }
+}
+@media (max-width: 770px) {
+  .room-footer small { display: none; }
+  .spans { margin-right: auto; gap: 0; }
+  .room-footer { padding: 0 6px; gap: 2px; }
+  .room-footer button { min-width: 0; padding: 0 6px; }
+  .room-layout { flex-direction: column-reverse; }
+  .room-main { min-height: 0; }
+  .draw-tools { width: 100%; height: 43px; padding: 0 8px; flex-direction: row; gap: 8px; border-top: 1px solid var(--border); justify-content: space-around; }
+  .draw-tools hr { width: 1px; height: 23px; border-left: 1px solid var(--border); }
+  .room-top { padding: 0 5px; gap: 1px; height: 44px; }
+  .room-top .room-symbol { padding: 0 5px; gap: 3px; }
+  .room-top .room-symbol .symbol-mark, [data-studies] span { display: none; }
+  .room-group { margin-left: 3px; padding-left: 4px; gap: 1px; }
+  .room-top button, .room-top .room-tool { min-width: 31px; padding: 0 6px; }
+  .room-legend { padding: 9px 9px 0; gap: 3px; }
+  .room-ma, .room-ohlc { width: 100%; overflow-x: auto; flex-wrap: nowrap; white-space: nowrap; font-size: 11px; gap: 9px; scrollbar-width: none; }
+  .room-name { font-size: 13px; }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  .chart-room { min-height: 410px; }
+}

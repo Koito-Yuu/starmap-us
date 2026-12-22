@@ -1,3 +1,4 @@
+import { mark } from '../quotes.js';
 import { api } from '../api.js';
 import { store } from '../store.js';
 import * as ui from '../ui.js';
@@ -56,7 +57,7 @@ function toNumber(value) {
 
 function sortArrow(key, state) {
   if (state.sortKey !== key) return '';
-  return `<span class="sort-arrow">${state.sortDir === 'asc' ? '▲' : '▼'}</span>`;
+  return `<span class="sort-arrow">${state.sortDir === 'asc' ? '↑' : '↓'}</span>`;
 }
 
 function pagerButtons(page, pages) {
@@ -172,7 +173,7 @@ export async function mount(root, params, ctx) {
       <section class="panel screener-filter-panel">
         <div class="panel-head">
           <button type="button" class="filter-toggle" data-filters-toggle aria-controls="filter-options" aria-expanded="true">
-            ${ui.icon('sliders')}筛选条件 ${ui.icon('chevronDown', 14)}</button>
+            ${ui.icon('sliders')}筛选条件</button>
           <div class="panel-actions">
             <button type="button" class="btn small ghost" data-watch-only>${ui.icon('star', 13)}仅看自选</button>
             <button type="button" class="btn small ghost" data-reset>${ui.icon('refresh', 13)}重置</button>
@@ -247,9 +248,9 @@ export async function mount(root, params, ctx) {
               <tr>
                 <th style="width:34px"></th>
                 <th class="sortable text-left" data-sort="symbol">代码${sortArrow('symbol', state)}</th>
-                <th class="text-left">行业</th>
                 <th class="sortable" data-sort="price">价格${sortArrow('price', state)}</th>
                 <th class="sortable" data-sort="change_pct">涨跌幅${sortArrow('change_pct', state)}</th>
+                <th class="text-left">行业</th>
                 <th class="sortable" data-sort="market_cap">总市值${sortArrow('market_cap', state)}</th>
                 <th class="sortable" data-sort="pe">PE${sortArrow('pe', state)}</th>
                 <th class="sortable" data-sort="pb">PB${sortArrow('pb', state)}</th>
@@ -361,15 +362,16 @@ export async function mount(root, params, ctx) {
               <td><button type="button" class="star-cell ${store.isWatched(item.symbol) ? 'on' : ''}" data-watch="${esc(item.symbol)}" aria-label="自选 ${esc(item.symbol)}">${ui.starIcon(store.isWatched(item.symbol), 13)}</button></td>
               <td>
                 <div class="sym-cell">
+                  <a class="to-chart" href="#/chart/${encodeURIComponent(item.symbol)}" aria-label="${esc(item.symbol)} 专业图表" title="打开专业图表">${mark(item.symbol)}${ui.icon('candles', 16)}</a>
                   <div>
                     <div class="sym">${esc(item.symbol)}</div>
                     <div class="nm" title="${esc(item.name || '')}">${esc(item.name || '—')}</div>
                   </div>
                 </div>
               </td>
-              <td class="dim-cell" style="text-align:left">${esc(item.industry || '—')}</td>
               <td class="num-cell">${fmtPrice(item.price)}</td>
               <td class="${tone(item.change_pct)}">${fmtPct(item.change_pct)}</td>
+              <td class="dim-cell" style="text-align:left">${esc(item.industry || '—')}</td>
               <td class="num-cell">$${fmtCompact(item.market_cap)}</td>
               <td>${fmtNum(item.pe, 1)}</td>
               <td>${fmtNum(item.pb, 2)}</td>

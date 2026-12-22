@@ -92,7 +92,7 @@ export const store = {
       themeUserSet: Boolean(value.themeUserSet),
       theme: value.themeUserSet
         ? value.theme === 'light' ? 'light' : 'dark'
-        : 'dark',
+        : 'light',
       chart,
       sidebar: value.sidebar && typeof value.sidebar === 'object' ? value.sidebar : {},
       fundSymbols: Array.isArray(value.fundSymbols) ? value.fundSymbols : [],

@@ -1,0 +1,137 @@
+@font-face {
+  font-family: Inter;
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../fonts/inter-latin-wght.woff2") format("woff2");
+}
+
+/* GB2312 + 应用内文案子集，保留 wght 可变轴 */
+@font-face {
+  font-family: "Noto Sans SC";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../fonts/noto-sans-sc-wght.woff2") format("woff2");
+}
+
+:root {
+  --sans: -apple-system, BlinkMacSystemFont, Inter, "Trebuchet MS", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  --numeric: Inter, "Noto Sans SC", "Segoe UI", sans-serif;
+  --radius: 8px;
+  --radius-sm: 5px;
+  --motion: 150ms;
+  --gutter: clamp(16px, 1.75vw, 34px);
+  --pad: 18px;
+  --gap: 16px;
+  --bar: 56px;
+  --board: clamp(300px,22.6vw,370px);
+  --action: #2459f5;
+  --shadow: none;
+  --surface: var(--panel);
+  --chart-panel: var(--panel);
+  --chart-text: var(--text);
+  --chart-dim: var(--text-dim);
+  --chart-mute: var(--text-mute);
+  --chart-border: var(--border);
+  --chart-tooltip-bg: var(--panel);
+  --chart-tooltip-border: var(--border-strong);
+  --chart-axis-label-bg: var(--text);
+  --chart-axis-label-text: var(--panel);
+  --chart-gap: var(--panel);
+  --soft-line: var(--border);
+  --neutral: var(--gold);
+  --accent-soft: color-mix(in srgb, var(--accent) 9%, var(--panel));
+  --accent-strong: var(--accent);
+  --up: var(--gain);
+  --down: var(--loss);
+  --chart-up: var(--rise);
+  --chart-down: var(--fall);
+  --equity: var(--accent);
+  --bonds: var(--violet);
+  --fx: var(--series-6);
+  --metal: var(--gold);
+  --crypto: var(--series-5);
+  /* type scale */
+  --fs-micro: 12px;
+  --fs-2xs: 12px;
+  --fs-xs: 13px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-base: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 18px;
+  --fs-2xl: 22px;
+  --fs-3xl: 24px;
+  --fs-4xl: 26px;
+  --fs-5xl: 26px;
+  --fs-6xl: 34px;
+  --fs-hero: 40px;
+  --fs-display: 46px;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #fff;
+  --bg-soft: #f4f5f7;
+  --panel: #fff;
+  --panel-2: #f5f6f8;
+  --panel-3: #eaecf0;
+  --border: #e5e7ec;
+  --border-strong: #d3d6de;
+  --text: #131722;
+  --text-dim: #414755;
+  --text-mute: #697080;
+  --accent: #2158ed;
+  --violet: #8650d9;
+  --gold: #b36a00;
+  --gain: #00856d;
+  --loss: #d72e46;
+  --rise: #069e80;
+  --fall: #f2394a;
+  --series-5: #e43c7c;
+  --series-6: #008f9f;
+  --chart-grid: #edf0f4;
+  --chart-pointer: #8b919d;
+  --chart-heat-text: #151c29;
+  --chart-heat-mid: #f1f3f6;
+  --chart-heat-low: #ffabb6;
+  --chart-heat-high: #76d5ce;
+  --chart-tooltip-shadow: 0 6px 32px #161e371c,0 1px 6px #161e3708;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #101114;
+  --bg-soft: #0d0e11;
+  --panel: #15161a;
+  --panel-2: #202126;
+  --panel-3: #292b32;
+  --border: #2b2d34;
+  --border-strong: #3d4049;
+  --text: #f4f5f7;
+  --text-dim: #c3c6d1;
+  --text-mute: #999ead;
+  --accent: #729bff;
+  --violet: #ac8cff;
+  --gold: #f2ac35;
+  --gain: #1abf9d;
+  --loss: #ff5969;
+  --rise: #13b899;
+  --fall: #f2495b;
+  --series-5: #fc6e9c;
+  --series-6: #28c8dc;
+  --chart-grid: #24262c;
+  --chart-pointer: #818692;
+  --chart-heat-text: #fafafa;
+  --chart-heat-mid: #262934;
+  --chart-heat-low: #c43c57;
+  --chart-heat-high: #0f817c;
+  --chart-tooltip-shadow: 0 8px 34px #0006;
+}
+:root[data-scheme="cn"] {
+  --up: var(--loss); --down: var(--gain);
+  --chart-up: var(--fall); --chart-down: var(--rise);
+}
+@media(max-width: 720px) {
+  :root { --gutter: 14px; --pad: 14px; --gap: 12px; --bar: 52px; }
+}
