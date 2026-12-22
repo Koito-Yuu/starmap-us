@@ -1,7 +1,7 @@
 """共同基金 / ETF 研究：SEC EDGAR 的 N-PORT 持仓与 497K 招募说明书摘要。
 
-免密钥且只用公开申报：ticker→CIK 走 browse-edgar atom，持仓走 NPORT-P 原始
-XML，费率与目标走 497K 摘要说明书。N-PORT 为季度数据，缓存以天为单位。
+基金代码映射到 SEC 注册人、系列及份额编号。按系列读取 N-PORT 持仓，
+按份额读取申报回报。摘要说明书需命中目标代码，避免套用同一信托的其他产品。
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from typing import Any
 from xml.etree import ElementTree as ET
 
 from server.config import CACHE_DIR, SEC_HEADERS
-from server.data import analysis, hub, nasdaq
+from server.data import analysis, hub, nasdaq, yahoo
 from server.data.cache import JsonCache
 from server.data.http import UpstreamError, http
 
@@ -26,9 +26,9 @@ cache = JsonCache(CACHE_DIR)
 
 
 class FundNotFound(RuntimeError):
-    """份额代码在 EDGAR 与 Nasdaq 都查无档案，属于用户输入问题而非上游故障。"""
+    """未能确认份额对应的基金。"""
 
-ATOM_URL = "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&ticker={ticker}&type=NPORT-P&output=atom"
+FUND_MAP_URL = "https://www.sec.gov/files/company_tickers_mf.json"
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik}.json"
 ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{accession}/{document}"
 TICKER_MAP_URL = "https://www.sec.gov/files/company_tickers.json"
@@ -180,25 +180,41 @@ def _map_holdings(holdings: list[dict[str, Any]], names: dict[str, str]) -> list
     return result
 
 
-async def resolve_fund(ticker: str) -> dict[str, Any]:
-    query = ticker.strip().upper()
+def _fund_identities(payload: dict[str, Any]) -> dict[str, list[str]]:
+    """Index the official mapping once. Do not pick a class for an ambiguous ticker."""
+    fields = payload.get("fields", [])
+    columns = [fields.index(field) for field in ("cik", "seriesId", "classId", "symbol")]
+    identities: dict[str, list[str]] = {}
+    ambiguous = set()
+    for row in payload.get("data", []):
+        if not isinstance(row, list) or len(row) <= max(columns):
+            continue
+        cik, series, share, ticker = (str(row[i] or "").strip().upper() for i in columns)
+        if not (ticker and cik.isdigit() and re.fullmatch(r"S\d+", series) and re.fullmatch(r"C\d+", share)):
+            continue
+        ids = [cik.zfill(10), series, share]
+        if ticker in identities and ids != identities[ticker]:
+            ambiguous.add(ticker)
+        identities[ticker] = ids
+    for ticker in ambiguous:
+        identities.pop(ticker, None)
+    return identities
 
-    async def factory() -> dict[str, Any]:
+
+async def resolve_fund(ticker: str) -> dict[str, str] | None:
+    async def factory() -> dict[str, list[str]]:
         await _throttle()
-        text = await http.get_text(
-            ATOM_URL.format(ticker=query), headers=SEC_HEADERS, retries=0, timeout=15
-        )
-        cik = re.search(r"<cik>\s*(\d{1,10})\s*</cik>", text)
-        name = re.search(r"<conformed-name>\s*(.*?)\s*</conformed-name>", text, re.S)
-        if not cik:
-            raise UpstreamError(f"{query} 未在 EDGAR 基金名录中命中")
-        return {
-            "ticker": query,
-            "cik": f"{int(cik.group(1)):010d}",
-            "registrant": SPACE_STRIP.sub(" ", (name.group(1) if name else "")).strip(),
-        }
+        payload = await http.get_json(FUND_MAP_URL, headers=SEC_HEADERS, retries=0, timeout=12)
+        identities = await asyncio.to_thread(_fund_identities, payload)
+        if not identities:
+            raise UpstreamError("SEC 基金代码表为空")
+        return identities
 
-    return await cache.get(f"fund:cik:v1:{query}", 30 * 24 * 3600, factory)
+    directory = await cache.get("fund:directory:v1", 24 * 3600, factory)
+    ids = directory.get(ticker.strip().upper())
+    if not ids:
+        return None
+    return dict(zip(("cik", "series_id", "class_id"), ids))
 
 
 async def _filings(cik: str) -> dict[str, list[dict[str, Any]]]:
@@ -230,46 +246,8 @@ async def _filings(cik: str) -> dict[str, list[dict[str, Any]]]:
     return await cache.get(f"fund:filings:v1:{cik}", 12 * 3600, factory)
 
 
-NAME_STOP = {
-    "FUND", "FUNDS", "THE", "INDEX", "INDEXED", "MORNINGSTAR", "SHARES", "SHARE", "CLASS",
-    "SERIES", "TRUST", "ETF", "ETFS", "PORTFOLIO", "ADVISOR", "ADVISERS", "COMMODITY",
-    "SELECT", "ADMIRAL", "INSTON", "RETAIL", "SERVICE", "SHAREMENT", "LEITERA", "PREMIER",
-}
 NPORT_PROBE_LIMIT = 60
-NPORT_EARLY_EXIT = 0.8
-# 冷启动时要逐个读几十份文件头，串行等待会让首屏慢到十几秒；SEC 限速 10 req/s，8 路并发刚好贴着上限
 HEAD_CHUNK = 8
-
-
-def _name_tokens(value: Any) -> set[str]:
-    words = NAME_NOISE.sub(" ", str(value or "").upper()).split()
-    return {word for word in words if len(word) > 2 and word not in NAME_STOP and word not in NAME_SUFFIXES}
-
-
-def _name_words(value: Any) -> set[str]:
-    """打分之外的"多出词"计数用：保留 K6/A2 这类两位数的份额标记，才能区分主类与子类。"""
-
-    words = NAME_NOISE.sub(" ", str(value or "").upper()).split()
-    return {word for word in words if len(word) > 1 and word not in NAME_STOP and word not in NAME_SUFFIXES}
-
-
-def _name_score(left: Any, right: Any) -> float:
-    """名称包含度：容忍 Nasdaq 展示名与 EDGAR seriesName 的后缀、插入词差异。"""
-
-    a, b = _name_tokens(left), _name_tokens(right)
-    if not a or not b:
-        return 0.0
-    hits = sum(
-        1
-        for word in a
-        if any(
-            word == other
-            or (len(word) > 4 and len(other) > 4 and (word.startswith(other) or other.startswith(word)))
-            for other in b
-        )
-    )
-    # 分母取较大的一侧，避免 "VANGUARD" 这类单字词把无关 series 也判成满分
-    return round(hits / max(len(a), len(b)), 3)
 
 
 def _head_tag(text: str, tag: str) -> str:
@@ -287,59 +265,23 @@ async def _nport_header(cik: str, row: dict[str, Any]) -> dict[str, Any]:
         await _throttle()
         raw = await http.get_prefix(url, headers=SEC_HEADERS, limit=16384, timeout=20)
         text = raw.decode("utf-8", errors="replace")
-        return {
-            "reg": _head_tag(text, "regName"),
-            "series": _head_tag(text, "seriesName"),
-            "period_end": _head_tag(text, "repPdDate"),
-        }
+        return {"series_id": _head_tag(text, "seriesId")}
 
-    return await cache.get(f"fund:head:v1:{row['accession']}", 30 * 24 * 3600, factory)
+    return await cache.get(f"fund:head:v2:{row['accession']}", 30 * 24 * 3600, factory)
 
 
-def _nport_identity(hint: str, head: dict[str, Any]) -> float:
-    """只按 seriesName 打分：同一注册人旗下所有候选的 regName 都相同，
-    把它算进分会让无关 series 也拿到满分，从而挑错基金。"""
-
-    series = head.get("series") or ""
-    if not series:
-        return _name_score(hint, head.get("reg")) * 0.6
-    return _name_score(hint, series)
-
-
-async def _rank_nport(cik: str, rows: list[dict[str, Any]], hint: str) -> list[tuple[dict[str, Any], float]]:
-    """信托旗下每个 series 同日各交一份 N-PORT，逐个读文件头挑出正确的那份。"""
-
-    if not rows:
-        return []
-    if not hint or len(rows) < 2:
-        return [(rows[0], 1.0 if hint else 0.0)]
-    scored: list[tuple[float, int, int, dict[str, Any]]] = []
-    hint_tokens = _name_words(hint)
-    indexed = list(enumerate(rows[:NPORT_PROBE_LIMIT]))
-    for start in range(0, len(indexed), HEAD_CHUNK):
-        chunk = indexed[start : start + HEAD_CHUNK]
-        heads = await asyncio.gather(
-            *(_nport_header(cik, row) for _index, row in chunk), return_exceptions=True
-        )
-        for (index, row), head in zip(chunk, heads):
-            if isinstance(head, BaseException):
-                logger.debug("N-PORT header failed for %s: %s", row["accession"], head)
-                scored.append((0.0, 99, index, row))
-                continue
-            # 同名 series 常按份额类别再拆分（"… K6"、"… Admiral"），打分相同时取多出词最少的主类
-            surplus = len(_name_words(head.get("series")) - hint_tokens)
-            scored.append((_nport_identity(hint, head), surplus, index, row))
-        if any(score >= NPORT_EARLY_EXIT for score, _extra, _index, _row in scored):
-            break
-    ranked = sorted(scored, key=lambda item: (-item[0], item[1], item[2]))
-    tail = [
-        (0.0, 99, index, row)
-        for index, row in enumerate(rows[NPORT_PROBE_LIMIT:], start=NPORT_PROBE_LIMIT)
-    ]
-    return [(_row, score) for score, _extra, _index, _row in ranked + tail[:6]]
+async def _match_nport(cik: str, rows: list[dict[str, Any]], series_id: str) -> dict[str, Any] | None:
+    """Filings are newest first. One registrant may file for dozens of series on the same day."""
+    for start in range(0, min(len(rows), NPORT_PROBE_LIMIT), HEAD_CHUNK):
+        chunk = rows[start:min(start + HEAD_CHUNK, NPORT_PROBE_LIMIT)]
+        heads = await asyncio.gather(*(_nport_header(cik, row) for row in chunk), return_exceptions=True)
+        for row, head in zip(chunk, heads):
+            if isinstance(head, dict) and head.get("series_id") == series_id:
+                return row
+    return None
 
 
-def _parse_nport(raw: str) -> dict[str, Any]:
+def _parse_nport(raw: str, class_id: str = "") -> dict[str, Any]:
     try:
         root = ET.fromstring(raw)
     except ET.ParseError as exc:
@@ -380,10 +322,12 @@ def _parse_nport(raw: str) -> dict[str, Any]:
         values = [_num(_attr(row, f"rtn{index}")) for index in (1, 2, 3)]
         if any(value is not None for value in values):
             returns.append({"class_id": _attr(row, "classId"), "returns": values})
-    # 一份 N-PORT 会为多个份额类别各报一行，只保留主类别，避免把同一季度重复计入
     class_count = len(returns)
+    if class_id:
+        returns = [row for row in returns if row["class_id"] == class_id]
+    if len(returns) != 1:
+        returns = []
     primary_class = returns[0] if returns else None
-    returns = returns[:1]
 
     flows: list[dict[str, Any]] = []
     for index in (1, 2, 3):
@@ -405,6 +349,7 @@ def _parse_nport(raw: str) -> dict[str, Any]:
     return {
         "fund_name": _value(_find(root, "regName")),
         "series_name": _value(_find(root, "seriesName")),
+        "series_id": _value(_find(root, "seriesId")),
         "period_end": _value(_find(root, "repPdDate")),
         "total_assets": _num(_value(_find(root, "totAssets"))),
         "net_assets": _num(_value(_find(root, "netAssets"))),
@@ -418,30 +363,24 @@ def _parse_nport(raw: str) -> dict[str, Any]:
     }
 
 
-async def _nport_report(cik: str, filings: list[dict[str, Any]], hint: str = "") -> dict[str, Any]:
-    """按名称匹配排序后逐个解析，直到拿到有持仓的 N-PORT 文件。"""
-
-    ranked = await _rank_nport(cik, filings, hint)
-    key = f"fund:nport:v3:{cik}:{ranked[0][0]['accession'] if ranked else 'none'}"
+async def _nport_report(meta: dict[str, str], filings: list[dict[str, Any]]) -> dict[str, Any]:
+    cik, series_id, class_id = meta["cik"], meta["series_id"], meta["class_id"]
+    row = await _match_nport(cik, filings, series_id)
+    if not row:
+        return {}
+    key = f"fund:nport:v4:{row['accession']}:{class_id}"
 
     async def factory() -> dict[str, Any]:
-        errors: list[str] = []
-        for row, score in ranked[:6]:
-            url = ARCHIVE_URL.format(
-                cik=int(cik), accession=row["accession"].replace("-", ""), document=row["document"]
-            )
-            try:
-                await _throttle()
-                raw = await http.get_bytes(url, headers=SEC_HEADERS, retries=0, timeout=25)
-                report = _parse_nport(raw.decode("utf-8", errors="replace"))
-            except Exception as exc:
-                errors.append(f"{row['accession']}: {exc}")
-                continue
-            if report["holdings"] or report["net_assets"]:
-                report["filing"] = {k: row.get(k) for k in ("accession", "date", "form", "report_date")}
-                report["name_score"] = score
-                return report
-        raise UpstreamError(f"N-PORT 持仓不可用 ({'; '.join(errors[:2])})")
+        url = ARCHIVE_URL.format(
+            cik=int(cik), accession=row["accession"].replace("-", ""), document=row["document"]
+        )
+        await _throttle()
+        raw = await http.get_bytes(url, headers=SEC_HEADERS, retries=0, timeout=25)
+        report = _parse_nport(raw.decode("utf-8", errors="replace"), class_id)
+        if report["series_id"] != series_id:
+            raise UpstreamError("N-PORT 基金系列不匹配")
+        report["filing"] = {k: row.get(k) for k in ("accession", "date", "form", "report_date")}
+        return report
 
     return await cache.get(key, 30 * 24 * 3600, factory)
 
@@ -773,13 +712,13 @@ async def _prospectus_head(cik: str, row: dict[str, Any]) -> dict[str, Any]:
         text = SPACE_STRIP.sub(
             " ", html.unescape(TAG_STRIP.sub(" ", raw.decode("utf-8", errors="replace")))
         )
-        return {"tickers": _class_codes(text), "label": _prospectus_label(text)}
+        return {"tickers": _class_codes(text), "title": text[:2200]}
 
-    return await cache.get(f"fund:proshead:v2:{row['accession']}", 30 * 24 * 3600, factory)
+    return await cache.get(f"fund:proshead:v3:{row['accession']}", 30 * 24 * 3600, factory)
 
 
-async def _prospectus(cik: str, filings: list[dict[str, Any]], ticker: str, hint: str = "") -> dict[str, Any]:
-    key = f"fund:prospectus:v16:{cik}:{ticker}"
+async def _prospectus(cik: str, filings: list[dict[str, Any]], ticker: str) -> dict[str, Any]:
+    key = f"fund:prospectus:v17:{cik}:{ticker}"
 
     async def factory() -> dict[str, Any]:
         # 信托旗下每只基金各有一份 497K；先扫文件头找到份额代码命中的那份，再完整解析
@@ -787,7 +726,6 @@ async def _prospectus(cik: str, filings: list[dict[str, Any]], ticker: str, hint
         order += [row for row in filings if row["form"] != "497K"]
         queue = list(enumerate(order[:40]))
         chosen: tuple[dict[str, Any], int] | None = None
-        fallback: tuple[dict[str, Any], int] | None = None
         for start in range(0, len(queue), HEAD_CHUNK):
             chunk = queue[start : start + HEAD_CHUNK]
             heads = await asyncio.gather(
@@ -800,11 +738,13 @@ async def _prospectus(cik: str, filings: list[dict[str, Any]], ticker: str, hint
                 if ticker in head["tickers"]:
                     chosen = (row, head["tickers"].index(ticker))
                     break
-                if fallback is None and _name_score(hint, head["label"]) >= 0.6:
-                    fallback = (row, 0)
+                if not head["tickers"] and re.search(
+                    rf"\bTicker(?: Symbol)?\s*[:/]?\s*{re.escape(ticker)}\b", head["title"], re.I
+                ):
+                    chosen = (row, 0)
+                    break
             if chosen is not None:
                 break
-        chosen = chosen or fallback
         if chosen is None:
             return {}
         row, column = chosen
@@ -830,6 +770,10 @@ async def _prospectus(cik: str, filings: list[dict[str, Any]], ticker: str, hint
 def _concentration(
     holdings: list[dict[str, Any]], net_assets: float | None, *, partial: bool = False
 ) -> dict[str, Any]:
+    if not holdings:
+        return {"basis": "unavailable", "positions": None, "top10": None, "top20": None,
+                "hhi": None, "effective_positions": None, "asset_mix": [], "country_mix": [], "issuer_mix": [],
+                "reported_weight": None, "coverage": None}
     weights = [max(item["weight"], 0.0) for item in holdings]
     total = sum(weights)
     top10 = sum(sorted(weights, reverse=True)[:10])
@@ -896,8 +840,10 @@ async def _profile(ticker: str) -> dict[str, Any]:
         _safe(nasdaq.fund_meta(ticker), "profile", {}),
         _safe(hub.daily_history(ticker, HISTORY_DAYS), "history", {}),
     )
+    if not meta:
+        meta = await _safe(yahoo.fund_meta(ticker), "fund type", {})
     bars = (history or {}).get("bars") or []
-    return {"meta": meta or {}, "bars": _clean_nav(bars)}
+    return {"meta": meta or {}, "bars": _clean_nav(bars), "source": (history or {}).get("source")}
 
 
 def _return_series(bars: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str]:
@@ -931,7 +877,7 @@ async def fund_report(ticker: str, *, watch: list[str] | None = None) -> dict[st
     query = (ticker or "").strip().upper()
     watch_set = {str(item).upper() for item in (watch or []) if str(item).strip()}
     digest = hashlib.sha1(",".join(sorted(watch_set)).encode("utf-8")).hexdigest()[:10]
-    key = f"fund:report:v1:{query}:{digest}"
+    key = f"fund:report:v2:{query}:{digest}"
 
     async def factory() -> dict[str, Any]:
         return await _fund_report(query, watch_set)
@@ -942,39 +888,22 @@ async def fund_report(ticker: str, *, watch: list[str] | None = None) -> dict[st
 
 
 async def _fund_report(query: str, watch_set: set[str]) -> dict[str, Any]:
-    # Nasdaq 档案与 EDGAR 身份互不依赖，并发取回能省下一整段往返
     profile, meta = await asyncio.gather(
         _profile(query), _safe(resolve_fund(query), "edgar identity", None)
     )
     if not meta and not profile["meta"]:
         raise FundNotFound(f"{query} 无公开的基金档案")
 
-    filings = {"nport": [], "prospectus": []}
+    hint = profile["meta"].get("name") or ""
+    report, prospectus = {}, {}
     if meta:
-        filings = await _safe(_filings(meta["cik"]), "filings", filings)
-
-    hint = profile["meta"].get("name") or (meta or {}).get("registrant") or ""
-    report: dict[str, Any] = {"holdings": [], "net_assets": None}
-    prospectus: dict[str, Any] = {}
-    if filings["nport"]:
-        try:
-            report, prospectus = await asyncio.wait_for(
-                asyncio.gather(
-                    _nport_report(meta["cik"], filings["nport"], hint or ""),
-                    _prospectus(meta["cik"], filings["prospectus"], query, hint or ""),
-                    return_exceptions=True,
-                ),
-                timeout=20,
+        filings = await _safe(_filings(meta["cik"]), "filings", {})
+        if filings:
+            # Give the two documents separate deadlines so a slow prospectus cannot discard holdings.
+            report, prospectus = await asyncio.gather(
+                _safe(asyncio.wait_for(_nport_report(meta, filings["nport"]), 25), "holdings", {}),
+                _safe(asyncio.wait_for(_prospectus(meta["cik"], filings["prospectus"], query), 20), "fees", {}),
             )
-            if isinstance(report, BaseException):
-                logger.warning("fund holdings unavailable for %s: %s", query, report)
-                report = {"holdings": [], "net_assets": None}
-            if isinstance(prospectus, BaseException):
-                logger.warning("fund prospectus unavailable for %s: %s", query, prospectus)
-                prospectus = {}
-        except asyncio.TimeoutError:
-            logger.warning("fund documents timed out for %s; rendering partial report", query)
-            report, prospectus = {"holdings": [], "net_assets": None}, {}
 
     holdings = report.get("holdings") or []
     if not holdings:
@@ -1024,20 +953,20 @@ async def _fund_report(query: str, watch_set: set[str]) -> dict[str, Any]:
         "as_of": latest["t"] if latest else profile["meta"].get("price_date"),
         "kind": profile["meta"].get("price_kind"),
         "source": "daily_history" if latest else "profile_snapshot",
+        "provider": profile.get("source") if latest else profile["meta"].get("source", "nasdaq"),
     }
     name = _plain(prospectus.get("fund_label") or "") or _plain(report.get("series_name") or "") or hint or ""
 
     return {
         "ticker": query,
         "cik": (meta or {}).get("cik"),
-        "registrant": (meta or {}).get("registrant"),
+        "registrant": report.get("fund_name"),
+        "series_id": (meta or {}).get("series_id"),
+        "class_id": (meta or {}).get("class_id"),
         "fund_name": name or query,
         "reg_name": report.get("fund_name"),
         "series_name": report.get("series_name"),
-        "name_score": report.get("name_score"),
-        "identity_warning": "持仓文件与目标基金名称匹配度偏低，请核对申报主体"
-        if report.get("name_score") is not None and report.get("name_score") < 0.6
-        else None,
+        "identity_warning": None if holdings else "暂无可核对的持仓，集中度和自选重叠暂不计算。",
         "period_end": report.get("period_end"),
         "net_assets": report.get("net_assets"),
         "total_assets": report.get("total_assets"),
@@ -1068,5 +997,5 @@ async def _fund_report(query: str, watch_set: set[str]) -> dict[str, Any]:
         "analytics": analytics,
         "holdings": holdings[:60],
         "overlap": overlap,
-        "source": "sec_edgar_nport" if report.get("holdings") else "nasdaq",
+        "source": "sec_edgar_nport" if report.get("holdings") else "nasdaq" if holdings else None,
     }

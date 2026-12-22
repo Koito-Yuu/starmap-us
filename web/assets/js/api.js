@@ -97,6 +97,7 @@ async function request(path, { method = 'GET', body, signal, timeout = 120000 } 
 }
 
 export const api = {
+  clearCache() { GET_CACHE.clear(); },
   get(path, options) {
     return request(path, options);
   },

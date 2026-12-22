@@ -72,11 +72,15 @@ def _parse_csv(text: str) -> list[dict[str, Any]]:
     return points
 
 
+def series_key(series_id: str, years: int) -> str:
+    return f"fred:v2:{series_id}:{years}"
+
+
 async def series_external(
     series_id: str, years: int = 10, ttl: float = 6 * 3600
 ) -> list[dict[str, Any]]:
     """Fetch any FRED series ID without the macro allowlist (used by signal panels)."""
-    key = f"fred:v2:{series_id}:{years}"
+    key = series_key(series_id, years)
 
     async def factory() -> list[dict[str, Any]]:
         if time.time() < _breakers["down_until"]:
@@ -631,7 +635,6 @@ def _overview_payload(raw: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
     target_upper_points = raw.get("DFEDTARU", [])
     target_lower_points = raw.get("DFEDTARL", [])
     target_mid_points = _target_mid_series(target_upper_points, target_lower_points)
-    target_mid_latest = _last(target_mid_points)
     target_anchor = _date(target_mid_points)
     target_upper = _value(target_upper_points)
     target_lower = _value(target_lower_points)
@@ -1027,7 +1030,7 @@ def cached_overview() -> dict[str, Any] | None:
 
 def cached_series(series_id: str, years: int = 1) -> list[dict[str, Any]] | None:
     """读取已落盘的序列（不限 TTL），用于卡片先展示再后台刷新。"""
-    value = cache.read_stale(f"fred:v2:{series_id}:{years}")
+    value = cache.read_stale(series_key(series_id, years))
     return value if isinstance(value, list) and value else None
 
 

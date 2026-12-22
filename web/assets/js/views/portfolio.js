@@ -2,8 +2,8 @@ import { api } from '../api.js';
 import { store } from '../store.js';
 import * as ui from '../ui.js';
 import * as charts from '../charts.js';
-import { $, $$, esc, fmtDate, fmtNum, fmtPct, tone } from '../utils.js';
-import { asOfBadge, viewHead } from './common.js';
+import { $, $$, esc, fmtDate, fmtNum, fmtPct, isNum, tone } from '../utils.js';
+import { asOfBadge, bindSections, viewHead } from './common.js';
 
 export const meta = {
   title: '组合回测',
@@ -37,13 +37,13 @@ function weightTotal(holdings) {
 }
 
 function fmtPp(value, digits = 1) {
-  if (!Number.isFinite(Number(value))) return '—';
+  if (!isNum(value)) return '—';
   const number = Number(value);
   return `${number > 0 ? '+' : ''}${fmtNum(number, digits)}pp`;
 }
 
 function riskGapTone(value) {
-  if (!Number.isFinite(Number(value))) return 'flat';
+  if (!isNum(value)) return 'flat';
   return Number(value) > 2 ? 'warn' : Number(value) < -2 ? 'cool' : 'flat';
 }
 
@@ -87,6 +87,7 @@ export async function mount(root, params, ctx) {
     benchmark: BENCHMARKS.includes(params.benchmark) ? params.benchmark : draft.benchmark,
     rebalance: REBALANCE.some(([key]) => key === (params.rebalance || draft.rebalance)) ? (params.rebalance || draft.rebalance) : 'quarterly',
     allocMode: 'holdings',
+    section: params.section,
     diagnosticTab: 'risk',
     rollingMode: 'vol',
     payload: null,
@@ -107,7 +108,11 @@ export async function mount(root, params, ctx) {
         actions: '<span data-pf-asof><span class="pill info">本地组合</span></span>',
       })}
 
-      <section class="panel pf-builder">
+      <div class="pf-toolbar" data-pf-toolbar hidden>
+        <div><b data-pf-label></b><span data-pf-config></span></div>
+        <button type="button" class="btn small" data-pf-toggle aria-expanded="true" aria-controls="portfolio-builder">收起编辑</button>
+      </div>
+      <section class="panel pf-builder" id="portfolio-builder">
         <div class="panel-head">
           <div class="panel-title">组合构建 <span class="sub">最多 20 只 · 目标权重自动归一</span></div>
           <div class="panel-actions">
@@ -175,13 +180,28 @@ export async function mount(root, params, ctx) {
     persistTimer = setTimeout(persist, 250);
   }
 
+  const builder = $('.pf-builder', root);
+  const toolbar = $('[data-pf-toolbar]', root);
+  const toggle = $('[data-pf-toggle]', root);
+  function expandBuilder(expanded) {
+    builder.hidden = !expanded;
+    toggle.textContent = expanded ? '收起编辑' : '编辑组合';
+    toggle.setAttribute('aria-expanded', String(expanded));
+  }
+  toggle.onclick = () => expandBuilder(builder.hidden);
+
   function setAsOf(payload) {
+    toolbar.hidden = !payload || Boolean(payload.empty);
+    expandBuilder(toolbar.hidden);
     const holder = $('[data-pf-asof]', root);
     if (!holder) return;
     if (!payload || payload.empty) {
       holder.innerHTML = '<span class="pill info">研究组合</span>';
       return;
     }
+    $('[data-pf-label]', toolbar).textContent = state.name || '当前组合';
+    $('[data-pf-config]', toolbar).textContent = [payload.range, payload.performance?.benchmark?.length ? payload.benchmark : '无可比基准',
+      REBALANCE_LABEL[payload.rebalance], '不含交易成本与税费'].filter(Boolean).join(' · ');
     const summary = payload.summary || {};
     holder.innerHTML = `${asOfBadge(payload.as_of)}<span class="pill info">${summary.holdings_count || state.holdings.length} 只 · ${esc(REBALANCE_LABEL[payload.rebalance] || '')}</span>`;
   }
@@ -208,6 +228,7 @@ export async function mount(root, params, ctx) {
 
   function setBusy(busy) {
     state.busy = busy;
+    toggle.disabled = busy;
     $$('button:not([data-pf-delete]), input', $('.pf-builder', root)).forEach((element) => {
       if (element === nameInput) return;
       element.disabled = busy;
@@ -358,6 +379,7 @@ export async function mount(root, params, ctx) {
   function drawAllocation(payload) {
     const holder = $('[data-pf-allocation]', results);
     if (!holder) return;
+    charts.clear($('[data-pf-donut]', holder));
     const items = (payload.allocation?.[state.allocMode] || []).filter((item) => Number(item.weight) > 0);
     holder.innerHTML = `
       <div class="pf-alloc-visual">
@@ -375,7 +397,7 @@ export async function mount(root, params, ctx) {
 
   function riskRows(payload) {
     return (payload.holdings || [])
-      .filter((item) => Number.isFinite(Number(item.risk_contribution)))
+      .filter((item) => isNum(item.risk_contribution))
       .slice()
       .sort((a, b) => Number(b.risk_contribution) - Number(a.risk_contribution));
   }
@@ -413,7 +435,7 @@ export async function mount(root, params, ctx) {
     const omittedRisk = omitted.reduce((sum, item) => sum + (Number(item.risk_contribution) || 0), 0);
     const corr = correlationSubset(payload);
     const rolling = risk.rolling || {};
-    const betaAvailable = (rolling.beta || []).some((value) => Number.isFinite(Number(value)));
+    const betaAvailable = (rolling.beta || []).some((value) => isNum(value));
     const exposureGap = topThreeRisk - topThreeWeight;
     const effectiveText = concentration.effective_holdings === null || concentration.effective_holdings === undefined
       ? '—'
@@ -452,7 +474,7 @@ export async function mount(root, params, ctx) {
         </section>
         <section class="pf-diag-block">
           <header><strong>持仓相关性</strong><span>${corr ? `前 ${corr.symbols.length} 大权重 · 日收益` : '至少需要两只持仓'}</span></header>
-          ${corr ? `<div class="chart pf-corr-chart" data-pf-corr style="height:${Math.max(244, Math.min(340, 80 + corr.symbols.length * 30))}px"></div>` : '<p class="field-hint">持仓不足两只，暂无相关性矩阵。</p>'}
+          ${corr ? `<div class="matrix-scroll"><div class="chart pf-corr-chart" data-pf-corr style="min-width:${corr.symbols.length * 48 + 60}px;height:${Math.max(244, Math.min(340, 80 + corr.symbols.length * 30))}px"></div></div>` : '<p class="field-hint">持仓不足两只，暂无相关性矩阵。</p>'}
           <p class="pf-diag-note">相关系数越接近 1，走势越同步；较低或为负的相关系数通常有助于降低组合波动。</p>
         </section>
       </div>
@@ -517,7 +539,7 @@ export async function mount(root, params, ctx) {
     const worst = holdings[holdings.length - 1];
     const maxAbs = Math.max(1, ...holdings.map((item) => Math.abs(Number(item.return_contribution) || 0)));
     const over = (payload.holdings || [])
-      .filter((item) => Number.isFinite(Number(item.risk_contribution)) && Number.isFinite(Number(item.weight)))
+      .filter((item) => isNum(item.risk_contribution) && Number.isFinite(Number(item.weight)))
       .slice()
       .sort((a, b) => Number(b.risk_contribution) - Number(b.weight) - (Number(a.risk_contribution) - Number(a.weight)))[0];
     return `
@@ -550,7 +572,7 @@ export async function mount(root, params, ctx) {
             <thead><tr><th>标的</th><th>目标权重</th><th>平均权重</th><th>收益贡献</th><th>风险占比</th><th>风险预算差</th></tr></thead>
             <tbody>${holdings.map((item) => {
               const contribution = Number(item.return_contribution);
-              const hasRisk = Number.isFinite(Number(item.risk_contribution));
+              const hasRisk = isNum(item.risk_contribution);
               const riskContribution = hasRisk ? Number(item.risk_contribution) : null;
               const gap = hasRisk ? riskContribution - Number(item.weight) : null;
               return `<tr><td><div class="sym-cell"><div><div class="sym">${esc(item.symbol)}</div><div class="nm">${esc(item.name || '')}</div></div></div></td>
@@ -602,7 +624,7 @@ export async function mount(root, params, ctx) {
         : renderRiskTab(state.payload);
     if (tab !== 'risk') return;
     requestAnimationFrame(() => {
-      if (!state.payload || state.diagnosticTab !== 'risk' || !body.isConnected) return;
+      if (!state.payload || state.diagnosticTab !== 'risk' || !body.isConnected || !body.clientWidth) return;
       const corr = correlationSubset(state.payload);
       const corrEl = $('[data-pf-corr]', body);
       if (corr && corrEl) charts.correlationHeatmap(corrEl, { symbols: corr.symbols, matrix: corr.matrix });
@@ -613,7 +635,7 @@ export async function mount(root, params, ctx) {
   function renderResults(payload) {
     state.payload = payload;
     state.dirty = false;
-    if (!(payload.risk?.rolling?.beta || []).some((value) => Number.isFinite(Number(value)))) {
+    if (!(payload.risk?.rolling?.beta || []).some((value) => isNum(value))) {
       state.rollingMode = 'vol';
     }
     charts.disposeAll();
@@ -624,14 +646,18 @@ export async function mount(root, params, ctx) {
     const holdings = payload.holdings || [];
     const annual = payload.annual_returns || [];
     const benchmarkLast = perf.benchmark?.length ? perf.benchmark[perf.benchmark.length - 1] : null;
-    const excess = benchmarkLast !== null && metrics.total_return !== null ? metrics.total_return - (benchmarkLast - 100) : null;
+    const excess = isNum(benchmarkLast) && isNum(metrics.total_return) ? metrics.total_return - (benchmarkLast - 100) : null;
+    const benchmarkName = isNum(benchmarkLast) ? payload.benchmark : '';
+    const comparison = benchmarkName
+      ? `${esc(benchmarkName)} · ${esc(payload.benchmark_source)} · ${payload.benchmark_price_basis === 'raw' ? '未复权' : '复权'}`
+      : '无可比基准';
     const cards = [
-      ['区间收益', fmtPct(metrics.total_return), `${esc(summary.start || '—')} → ${esc(summary.end || '—')}`, tone(metrics.total_return)],
+      ['区间收益', fmtPct(metrics.total_return), `<span>${esc(summary.start || '—')}</span> → <span>${esc(summary.end || '—')}</span>`, tone(metrics.total_return)],
       ['年化收益 CAGR', fmtPct(metrics.annual_return), `共同交易日 ${summary.common_days ?? '—'} 天`, tone(metrics.annual_return)],
       ['最大回撤', fmtPct(metrics.max_drawdown), '峰值至谷底', 'neg'],
       ['年化波动', fmtPct(metrics.annualized_vol, 2, false), '日收益 · 252 日年化', ''],
       ['Sharpe', fmtNum(metrics.sharpe, 2), '无风险利率 4%', ''],
-      ['相对基准', excess === null ? '—' : fmtPct(excess), `${payload.benchmark || '基准'} · 同区间`, tone(excess)],
+      ['超额收益', fmtPp(excess, 2), benchmarkName ? `${esc(benchmarkName)} · 同区间` : '无可比基准', tone(excess)],
     ];
     const riskTiles = [
       ['Sortino', fmtNum(metrics.sortino, 2)],
@@ -654,9 +680,12 @@ export async function mount(root, params, ctx) {
         ${cards.map(([label, value, sub, valueTone]) => `<div class="summary-card"><div class="label">${esc(label)}</div><div class="value ${valueTone || ''}">${value}</div><div class="sub">${sub}</div></div>`).join('')}
       </div>
 
+      <div class="section-holder">
+      <div class="section-tabs" data-sections role="group" aria-label="回测分析"></div>
+      <div data-section="performance" data-label="收益与配置">
       <div class="portfolio-charts">
         <section class="panel">
-          <div class="panel-head"><div class="panel-title">组合净值 <span class="sub">起点 100 · ${esc(payload.benchmark || '')} 对照</span></div></div>
+          <div class="panel-head"><div class="panel-title">组合净值 <span class="sub">起点 100 · ${comparison}</span></div></div>
           <div class="chart-body">${perf.dates?.length ? '<div class="chart" data-pf-perf style="height:310px"></div>' : ui.emptyState('暂无走势数据', '共同历史不足。')}</div>
         </section>
         <section class="panel">
@@ -667,10 +696,12 @@ export async function mount(root, params, ctx) {
 
       <div class="pf-secondary-grid">
         <section class="panel"><div class="panel-head"><div class="panel-title">回撤曲线 <span class="sub">历史高点到谷底</span></div></div><div class="chart-body">${dd.dates?.length ? '<div class="chart" data-pf-dd style="height:244px"></div>' : ui.emptyState('暂无回撤数据', '共同历史不足。')}</div></section>
-        <section class="panel"><div class="panel-head"><div class="panel-title">年度收益 <span class="sub">自然年 · 组合 vs ${esc(payload.benchmark || '')}</span></div></div><div class="chart-body">${annual.length ? '<div class="chart" data-pf-annual style="height:244px"></div>' : ui.emptyState('暂无年度收益', '回测区间不足一个完整年度。')}</div></section>
+        <section class="panel"><div class="panel-head"><div class="panel-title">年度收益 <span class="sub">自然年 · ${comparison}</span></div></div><div class="chart-body">${annual.length ? '<div class="chart" data-pf-annual style="height:244px"></div>' : ui.emptyState('暂无年度收益', '回测区间不足一个完整年度。')}</div></section>
       </div>
 
-      <section class="panel section-gap">
+      </div>
+      <div data-section="diagnostics" data-label="风险与归因">
+      <section class="panel">
         <div class="panel-head"><div class="panel-title">风险指标 <span class="sub">日收益口径 · 无风险利率 4%</span></div><div class="panel-actions"><span class="field-hint">${esc(summary.rebalance ? REBALANCE_LABEL[summary.rebalance] || summary.rebalance : '')}再平衡 · 未计费用</span></div></div>
         <div class="panel-body"><div class="risk-grid pf-risk-grid">${riskTiles.map(([label, value]) => `<div class="risk-tile"><div class="r-label">${esc(label)}</div><div class="r-value">${value}</div></div>`).join('')}</div></div>
       </section>
@@ -687,7 +718,8 @@ export async function mount(root, params, ctx) {
         <div class="pf-diagnostic-body" data-pf-diagnostic-body></div>
       </section>
 
-      <section class="panel section-gap">
+      </div>
+      <section class="panel" data-section="holdings" data-label="成分表现">
         <div class="panel-head"><div class="panel-title">成分表现 <span class="sub">目标权重 · 平均权重 · 全区间风险</span></div><div class="panel-actions"><span class="field-hint">${summary.turnover_count ?? 0} 次再平衡 · 年换手 ${metricsAnnualTurnover(summary)}</span></div></div>
         <div class="table-wrap">
           <table class="data-table pf-holdings-table">
@@ -696,25 +728,31 @@ export async function mount(root, params, ctx) {
           </table>
         </div>
       </section>
-      <p class="pf-result-note">历史模拟不代表未来。不同来源与复权口径可能影响结果；未计交易成本、滑点和税费。</p>`;
+      </div>
+      <p class="pf-result-note">历史模拟未计交易成本、滑点和税费。不同来源与复权口径可能影响结果。</p>`;
     setAsOf(payload);
-    if (perf.dates?.length) {
-      charts.performanceChart($('[data-pf-perf]', results), {
-        dates: perf.dates,
-        series: { portfolio: perf.portfolio || [], benchmark: perf.benchmark || [] },
-        labels: { portfolio: '组合', benchmark: payload.benchmark || '基准' },
-      });
-    }
-    if (dd.dates?.length) {
-      charts.drawdownChart($('[data-pf-dd]', results), {
-        dates: dd.dates,
-        series: { portfolio: dd.portfolio || [], benchmark: dd.benchmark || [] },
-        labels: { portfolio: '组合', benchmark: payload.benchmark || '基准' },
-      });
-    }
-    if (annual.length) charts.annualReturnsChart($('[data-pf-annual]', results), annual);
-    drawAllocation(payload);
-    paintDiagnostic();
+    bindSections(results, state.section, (key, panel, firstVisit) => {
+      state.section = key;
+      if (key === 'diagnostics') return paintDiagnostic();
+      if (!firstVisit) return charts.resizeAll();
+      if (key !== 'performance') return;
+      if (perf.dates?.length) {
+        charts.performanceChart($('[data-pf-perf]', panel), {
+          dates: perf.dates,
+          series: { portfolio: perf.portfolio || [], benchmark: perf.benchmark || [] },
+          labels: { portfolio: '组合', benchmark: payload.benchmark || '基准' },
+        });
+      }
+      if (dd.dates?.length) {
+        charts.drawdownChart($('[data-pf-dd]', panel), {
+          dates: dd.dates,
+          series: { portfolio: dd.portfolio || [], benchmark: dd.benchmark || [] },
+          labels: { portfolio: '组合', benchmark: payload.benchmark || '基准' },
+        });
+      }
+      if (annual.length) charts.annualReturnsChart($('[data-pf-annual]', panel), annual);
+      drawAllocation(payload);
+    });
   }
 
   function metricsAnnualTurnover(summary) {
@@ -752,8 +790,10 @@ export async function mount(root, params, ctx) {
       renderResults(payload);
       if (focusResults) {
         requestAnimationFrame(() => {
-          const top = results.getBoundingClientRect().top + window.scrollY - 22;
-          window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+          if (!isActive() || token !== state.token) return;
+          const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+          window.scrollTo({ top: 0, behavior });
+          toggle.focus({ preventScroll: true });
         });
       }
     } catch (error) {

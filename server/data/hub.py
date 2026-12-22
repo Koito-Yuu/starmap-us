@@ -5,18 +5,19 @@ import logging
 import math
 import re
 import time
+from datetime import datetime, timedelta
 from typing import Any, Awaitable, Callable
-
-logger = logging.getLogger(__name__)
+from weakref import WeakValueDictionary
 
 from server.config import CACHE_DIR
 from server.data import eastmoney, nasdaq, tencent, yahoo
 from server.data.barstore import BarStore
-from server.data.clock import is_market_open
+from server.data.clock import ET, is_market_open, is_trading_day
 
+logger = logging.getLogger(__name__)
 STORE = BarStore(CACHE_DIR / "bars.db")
 _SEM = asyncio.Semaphore(10)
-_LOCKS: dict[str, asyncio.Lock] = {}
+_LOCKS: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 _FAILS: dict[str, list[float]] = {}
 _COOLDOWN: dict[str, float] = {}
 _REFRESHING: set[str] = set()
@@ -291,9 +292,17 @@ def _sufficient(
     )
 
 
-def _history_ttl() -> float:
-    """盘中 5 分钟更新最新日线，休市后 12 小时即可（响应始终走 SWR，不会阻塞）。"""
-    return 300.0 if is_market_open() else 12 * 3600.0
+def _history_ttl(now: datetime | None = None) -> float:
+    """Invalidate a pre-close daily snapshot at 16:00 ET even if the normal TTL is longer."""
+    moment = now.astimezone(ET) if now else datetime.now(ET)
+    if is_market_open(moment):
+        return 300.0
+    close = moment.replace(hour=16, minute=0, second=0, microsecond=0)
+    if moment < close:
+        close -= timedelta(days=1)
+    if is_trading_day(close):
+        return min(12 * 3600.0, (moment - close).total_seconds())
+    return 12 * 3600.0
 
 
 def _history_payload(
@@ -311,6 +320,7 @@ def _history_payload(
         "bars": bars,
         "source": (meta or {}).get("source") or "store",
         "cached": cached,
+        "fetched_at": (meta or {}).get("fetched_at"),
         "stale": stale,
         "refreshing": refreshing,
         "basis": basis or (meta or {}).get("basis") or "adjusted",
@@ -360,8 +370,9 @@ async def daily_history(
     *,
     ttl: float | None = None,
     allow_stale: bool = True,
+    wait_refresh: bool = False,
 ) -> dict[str, Any]:
-    """Daily bars: fresh store → immediate; expired store → stale-while-revalidate."""
+    """Prefer fresh bars. The closing brief waits for refresh before accepting a stale fallback."""
     code = (symbol or "").strip().upper()
     days = max(30, min(int(days), 3000))
     if not code:
@@ -385,7 +396,7 @@ async def daily_history(
                 stale=False,
                 basis="adjusted" if repaired else None,
             )
-        if allow_stale:
+        if allow_stale and not wait_refresh:
             _schedule_refresh(code, days)
             return _history_payload(
                 code, stored[-days:], meta, cached=True, stale=True, refreshing=True
@@ -429,6 +440,7 @@ async def daily_history(
                 "bars": bars,
                 "source": name,
                 "cached": False,
+                "fetched_at": time.time(),
                 "stale": False,
                 "refreshing": False,
                 "basis": basis,
@@ -450,6 +462,14 @@ async def daily_history(
 async def store_bars(symbol: str, bars: list[dict[str, Any]], source: str) -> None:
     if bars:
         await STORE.write(symbol, _normalize_bars(bars), source)
+
+
+async def close() -> None:
+    tasks = list(_REFRESH_TASKS)
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    await asyncio.to_thread(STORE.close)
 
 
 def stats() -> dict[str, Any]:

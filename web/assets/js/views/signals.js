@@ -2,7 +2,7 @@ import { api } from '../api.js';
 import * as ui from '../ui.js';
 import * as charts from '../charts.js';
 import { $, $$, esc, fmtNum, tone, isNum, cssVar } from '../utils.js';
-import { asOfBadge, viewHead } from './common.js';
+import { asOfBadge, bindSections, briefLink, viewHead } from './common.js';
 import { mountVixSection } from './vix-section.js';
 
 export const meta = {
@@ -512,7 +512,7 @@ export async function mount(root, params, ctx) {
   const term = vixData?.term || {};
   const termRatio = term.ratio;
 
-  let currentRange = 'ytd';
+  let currentRange = Object.hasOwn(RANGE_LABELS, params.range) ? params.range : 'ytd';
   let breadthPayload = null;
   let breadthState = 'idle';
   let breadthPromise = null;
@@ -589,7 +589,7 @@ export async function mount(root, params, ctx) {
         eyebrow: 'SIGNAL LAB',
         title: '市场信号',
         sub: '风险定价、市场内部、估值样本与跨资产事实。',
-        actions: `<span data-live="asof">${asOfBadge(data.as_of)}</span>`,
+        actions: `<span data-live="asof">${asOfBadge(data.as_of)}</span>${briefLink}`,
       })}
 
       <section class="market-status" aria-label="市场状态事实摘要">
@@ -597,12 +597,14 @@ export async function mount(root, params, ctx) {
         <div class="market-status-grid" data-live="market-status">${marketStatusHtml(data, vixData)}</div>
       </section>
 
+      <div class="section-holder">
+      <div class="section-tabs" data-sections role="group" aria-label="信号专题"></div>
       <div class="signal-range-bar">
         <p><strong>市场图表区间</strong><span>适用于价格、利差、宽度与比值；波动率独立设置</span></p>
         ${rangeControl}
       </div>
 
-      <div class="signal-section"><h2>01 · 风险定价</h2><span>信用利差 · 波动率 · 市场确认</span></div>
+      <div data-section="risk" data-label="风险定价">
       <div class="signal-grid">
         <section class="panel span-8">
           <div class="panel-head"><div class="panel-title">信用利差 <span class="sub">IG / HY 同轴 bp · HY 30 日变化</span></div></div>
@@ -625,7 +627,6 @@ export async function mount(root, params, ctx) {
         </section>
       </div>
 
-      <div data-vix-section></div>
 
       <div class="signal-grid risk-confirmation-grid">
         <section class="panel span-12 market-confirmation">
@@ -642,7 +643,9 @@ export async function mount(root, params, ctx) {
         </section>
       </div>
 
-      <div class="signal-section"><h2>02 · 市场内部与轮动</h2><span>宽度 · 离散度 · 板块 · 集中度 · 风格</span></div>
+      </div>
+      <div data-section="vix" data-label="波动率" data-vix-section></div>
+      <div data-section="breadth" data-label="宽度与轮动">
       <div class="signal-grid">
         <section class="panel span-8">
           <div class="panel-head"><div class="panel-title">市场宽度走势 <span class="sub">50 / 200 日均线之上比例与上涨家数占比</span></div></div>
@@ -696,7 +699,8 @@ export async function mount(root, params, ctx) {
         </section>
       </div>
 
-      <div class="signal-section"><h2>03 · 估值与基本面样本</h2><span>正盈利横截面 · 头部非金融样本</span></div>
+      </div>
+      <div data-section="valuation" data-label="估值与现金流">
       <div class="signal-grid">
         <section class="panel span-12">
           <div class="panel-head"><div class="panel-title">估值横截面 <span class="sub">正盈利样本与市值加权覆盖率</span></div></div>
@@ -718,7 +722,8 @@ export async function mount(root, params, ctx) {
         </details>
       </div>
 
-      <div class="signal-section"><h2>04 · 跨资产</h2><span>黄金与实际利率 · 原油价差 · 矿业收盘比</span></div>
+      </div>
+      <div data-section="cross" data-label="跨资产验证">
       <div class="signal-grid">
         <section class="panel span-8">
           <div class="panel-head"><div class="panel-title">黄金、实际利率与美债 <span class="sub">GLD · 10 年期实际利率 · GLD / TLT</span></div></div>
@@ -773,6 +778,7 @@ export async function mount(root, params, ctx) {
         </section>
       </div>
 
+      </div></div>
       <details class="signal-method">
         <summary>方法、口径与来源审计 <span>计算窗口、代理定义和样本限制</span></summary>
         <div>
@@ -788,7 +794,9 @@ export async function mount(root, params, ctx) {
       </details>
     </section>`;
 
-  const vixSection = mountVixSection($('[data-vix-section]', root), vixData);
+  let vixSection;
+  let visibleSection;
+  let latestVix = vixData;
 
   const breadthTrendBox = $('[data-breadth-trend]', root);
   const correlationDetails = $('[data-correlation-details]', root);
@@ -802,18 +810,18 @@ export async function mount(root, params, ctx) {
   }
 
   function renderSnapshotCharts() {
-    const sectorEl = $('[data-sectors]', root);
+    const sectorEl = $('[data-sectors]', visibleSection);
     if (sectorEl && !charts.barListChart(sectorEl, sectorBars(sectors))) {
       showEmpty(sectorEl, '暂无板块轮动数据', '板块内个股历史样本不足。');
     }
-    const weightsEl = $('[data-weights]', root);
+    const weightsEl = $('[data-weights]', visibleSection);
     if (weightsEl && !weightsChart(weightsEl, [
       { name: '科技与通信', value: concentration.tech_weight },
       { name: '防御', value: concentration.defensive_weight },
       { name: '其他', value: concentration.other_weight },
     ])) showEmpty(weightsEl, '暂无权重数据', '市值集中度快照暂不可用。');
 
-    const top10El = $('[data-top10]', root);
+    const top10El = $('[data-top10]', visibleSection);
     if (top10El) {
       const items = (concentration.top10 || []).filter((item) => isNum(item.weight)).map((item) => ({
         name: `${item.symbol} · ${fmtNum(item.weight, 1)}%`,
@@ -823,14 +831,15 @@ export async function mount(root, params, ctx) {
         showEmpty(top10El, '暂无前十大权重', '成分股市值数据暂不可用。');
       }
     }
-    const valuationEl = $('[data-valuation]', root);
+    const valuationEl = $('[data-valuation]', visibleSection);
     if (valuationEl && !valuationChart(valuationEl, valuation.groups)) {
       showEmpty(valuationEl, '暂无估值横截面', '有效正盈利 PE 样本不足。');
     }
   }
 
   function renderBreadth(range) {
-    if (!breadthTrendBox || !breadthPayload) return;
+    if (visibleSection?.dataset.section !== 'breadth' || !breadthTrendBox || !breadthPayload) return;
+    charts.clear($('[data-breadth-trend-chart]', breadthTrendBox));
     const payload = breadthPayload;
     const trend = payload.breadth_trend;
     if (!payload.available || !trend?.dates?.length || !trend?.series?.length) {
@@ -852,7 +861,8 @@ export async function mount(root, params, ctx) {
   }
 
   function renderCorrelation(range) {
-    if (!correlationBox || !correlationPayload || !correlationDetails?.open) return;
+    if (visibleSection?.dataset.section !== 'risk' || !correlationBox || !correlationPayload || !correlationDetails?.open) return;
+    charts.clear($('[data-correlation]', correlationBox));
     const payload = correlationPayload;
     if (!payload.available || !payload.series?.length) {
       correlationBox.innerHTML = ui.emptyState('暂无可用的相关性数据', `实际有效样本 ${integer(payload.sample)} 只，不足以构建 ${integer(payload.window ?? 21)} 日窗口。`);
@@ -882,56 +892,56 @@ export async function mount(root, params, ctx) {
   }
 
   function renderRangeCharts(range) {
-    const styleEl = $('[data-style-relative]', root);
+    const styleEl = $('[data-style-relative]', visibleSection);
     if (styleEl && !multiLineChart(styleEl, relativePerformance(styleRaw, range), {
       name: `${RANGE_LABELS[range]}相对表现`,
       areaIndex: 0,
     })) showEmpty(styleEl, '暂无风格因子历史行情', '当前区间有效样本不足。');
 
-    const energyEl = $('[data-energy]', root);
+    const energyEl = $('[data-energy]', visibleSection);
     if (energyEl && !multiLineChart(energyEl, relativePerformance(energyRaw, range), {
       name: `${RANGE_LABELS[range]}相对表现`,
       areaIndex: 0,
     })) showEmpty(energyEl, '暂无能源板块历史行情', '当前区间有效样本不足。');
 
-    const creditEl = $('[data-credit]', root);
+    const creditEl = $('[data-credit]', visibleSection);
     if (creditEl && !multiLineChart(creditEl, creditView(credit.series, range), {
       unit: ' bp',
       digits: 0,
       name: 'IG / HY · 外连接',
     })) showEmpty(creditEl, '暂无信用利差走势', 'IG 与 HY 可用样本不足。');
 
-    const creditChangeEl = $('[data-credit-change]', root);
+    const creditChangeEl = $('[data-credit-change]', visibleSection);
     if (creditChangeEl && !changeBarChart(creditChangeEl, slicePoints(credit.hy_change_30d_series, range), {
       name: 'HY OAS 30 日变化',
     })) showEmpty(creditChangeEl, '暂无 HY 30 日变化', '可用基线或 HY 样本不足。');
 
-    const goldPriceEl = $('[data-gold-price]', root);
+    const goldPriceEl = $('[data-gold-price]', visibleSection);
     if (goldPriceEl && !multiLineChart(goldPriceEl, priceWithMAView(goldPricePoints, range, 200, 'GLD', '200DMA'), {
       unit: '', digits: 2, name: '美元', areaIndex: 0,
     })) showEmpty(goldPriceEl, '暂无 GLD 走势', '黄金代理历史行情暂不可用。');
 
-    const goldRatioEl = $('[data-gold-ratio]', root);
+    const goldRatioEl = $('[data-gold-ratio]', visibleSection);
     if (goldRatioEl && !multiLineChart(goldRatioEl, priceWithMAView(goldRatioSeries, range, 50, 'GLD / TLT', '50DMA'), {
       unit: '', digits: 3, name: '收盘比', areaIndex: 0,
     })) showEmpty(goldRatioEl, '暂无 GLD / TLT 比价', '共同交易日样本不足。');
 
-    const goldMinersEl = $('[data-gold-miners-ratio]', root);
+    const goldMinersEl = $('[data-gold-miners-ratio]', visibleSection);
     if (goldMinersEl && !multiLineChart(goldMinersEl, pointsToLines(slicePoints(goldMinersPoints, range), 'GDX / GLD'), {
       unit: '', digits: 3, name: '共同交易日收盘比', areaIndex: 0,
     })) showEmpty(goldMinersEl, '暂无金矿股收盘比', 'GDX 或 GLD 共同交易日样本不足。');
 
-    const brentEl = $('[data-brent]', root);
+    const brentEl = $('[data-brent]', visibleSection);
     if (brentEl && !multiLineChart(brentEl, oilView(brentPoints, wtiPoints, range), {
       unit: '', digits: 2, name: '美元 / 桶', areaIndex: 0,
     })) showEmpty(brentEl, '暂无原油数据', '布伦特与 WTI 历史样本不足。');
 
-    const oilSpreadEl = $('[data-oil-spread]', root);
+    const oilSpreadEl = $('[data-oil-spread]', visibleSection);
     if (oilSpreadEl && !multiLineChart(oilSpreadEl, pointsToLines(slicePoints(oilSpreadPoints, range), '布伦特 − WTI'), {
       unit: '', digits: 2, name: '美元 / 桶', areaIndex: 0, marks: [{ value: 0, label: '0' }],
     })) showEmpty(oilSpreadEl, '暂无原油价差', '布伦特与 WTI 共同交易日样本不足。');
 
-    const copperMinersEl = $('[data-copper-miners-ratio]', root);
+    const copperMinersEl = $('[data-copper-miners-ratio]', visibleSection);
     if (copperMinersEl && !multiLineChart(copperMinersEl, pointsToLines(slicePoints(copperMinersPoints, range), 'COPX / CPER'), {
       unit: '', digits: 3, name: '共同交易日收盘比', areaIndex: 0,
     })) showEmpty(copperMinersEl, '暂无铜矿股收盘比', 'COPX 或 CPER 共同交易日样本不足。');
@@ -1045,14 +1055,29 @@ export async function mount(root, params, ctx) {
     return undefined;
   }
 
-  renderSnapshotCharts();
-  renderRangeCharts(currentRange);
+  bindSections(root, params.section, (key, panel) => {
+    visibleSection = panel;
+    $('.signal-range-bar', root).hidden = key === 'valuation' || key === 'vix';
+    if (key === 'vix') {
+      if (!vixSection) vixSection = mountVixSection(panel, latestVix);
+      else vixSection.update(latestVix);
+    } else {
+      renderSnapshotCharts();
+      renderRangeCharts(currentRange);
+      if (key === 'breadth') loadBreadth();
+    }
+    charts.resizeAll();
+  });
 
   $$('[data-range-switch] [data-range]', root).forEach((button) => {
     button.addEventListener('click', () => {
       const next = button.dataset.range;
       if (!next || next === currentRange) return;
       currentRange = next;
+      const [path, query] = location.hash.split('?');
+      const search = new URLSearchParams(query);
+      search.set('range', next);
+      history.replaceState(null, '', path + '?' + search);
       $$('[data-range-switch] [data-range]', root).forEach((item) => {
         const active = item === button;
         item.classList.toggle('active', active);
@@ -1104,7 +1129,10 @@ export async function mount(root, params, ctx) {
     if (creditEl) creditEl.innerHTML = creditHtml(next);
     const confirmEl = $('[data-live="confirmation"]', root);
     if (confirmEl) confirmEl.innerHTML = confirmationHtml(next, statusVix);
-    if (nextVix) vixSection?.update(nextVix);
+    if (nextVix) {
+      latestVix = nextVix;
+      if (visibleSection.dataset.section === 'vix') vixSection?.update(nextVix);
+    }
   }
 
   async function refreshLive() {
@@ -1148,7 +1176,6 @@ export async function mount(root, params, ctx) {
 
   startLive();
   document.addEventListener('visibilitychange', onVisibility);
-  loadBreadth();
   return () => {
     stopLive();
     document.removeEventListener('visibilitychange', onVisibility);

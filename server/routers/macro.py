@@ -4,12 +4,35 @@ import asyncio
 import logging
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 
-from server.data import china, fomc, fred, releases
+from server.config import MACRO_SERIES
+from server.data import brief, china, fomc, fred, releases
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/macro", tags=["macro"])
+
+
+@router.get("/brief")
+async def cross_asset_brief() -> dict[str, Any]:
+    return await brief.overview()
+
+
+@router.get("/capital")
+async def capital_spending() -> dict[str, Any]:
+    return await brief.capital()
+
+
+@router.get("/series/{series_id}")
+async def macro_series(series_id: str, years: int = Query(10, ge=1, le=12)) -> dict[str, Any]:
+    series_id = series_id.upper()
+    if series_id not in MACRO_SERIES:
+        raise HTTPException(status_code=404, detail="未收录该宏观序列")
+    # Reuse the full-resolution overview cache for the ten-year policy view.
+    meta = MACRO_SERIES[series_id]
+    window = fred.CURVE_WINDOW_YEARS if meta["overview"] else years
+    points = await fred.series_raw(series_id, window)
+    return {"id": series_id, **meta, "points": fred._window(points, years, max_points=len(points))}
 
 
 @router.get("/overview")

@@ -25,5 +25,5 @@ async def fund(ticker: str, watch: str = Query("", max_length=600)) -> dict[str,
     except funds.FundNotFound as exc:
         raise HTTPException(
             status_code=404,
-            detail=f"{query} 没有可解析的基金档案：份额代码需能在 SEC EDGAR 或 Nasdaq 查到",
+            detail=f"{query} 暂时无法确认基金身份，请核对份额代码或稍后重试",
         ) from exc

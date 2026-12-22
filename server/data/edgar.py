@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 from lxml import etree as lxml_etree
 from lxml import html as lxml_html
 
-from server.config import CACHE_DIR, SEC_HEADERS
+from server.config import CACHE_DIR, MAG7_CIK, SEC_HEADERS
 from server.data import sec
 from server.data.cache import JsonCache
 from server.data.http import http
@@ -172,14 +172,16 @@ def _compact_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
             value = entry.get("val")
             if not end or not isinstance(value, (int, float)) or isinstance(value, bool):
                 continue
-            rows.append([str(entry.get("start") or ""), end, float(value), str(entry.get("filed") or "")])
+            rows.append([
+                str(entry.get("start") or ""), end, float(value), str(entry.get("filed") or ""), entry["form"]
+            ])
         if rows:
             tags[tag] = rows
     return {"entity": payload.get("entityName"), "tags": tags}
 
 
 async def _companyfacts(cik: str) -> dict[str, Any]:
-    key = f"sec:facts:v3:{cik}"
+    key = f"sec:facts:v4:{cik}"
 
     async def factory() -> dict[str, Any]:
         payload = await _sec_json(COMPANYFACTS_URL.format(cik=cik))
@@ -191,7 +193,7 @@ async def _companyfacts(cik: str) -> dict[str, Any]:
 def _series(tags: dict[str, list[list[Any]]], candidates: tuple[str, ...], *, min_span: int = 0, max_span: int = 0) -> dict[str, float]:
     best: dict[str, tuple[tuple[str, int], float]] = {}
     for index, tag in enumerate(candidates):
-        for start, end, value, filed in tags.get(tag, []):
+        for start, end, value, filed, *_ in tags.get(tag, []):
             if min_span:
                 if not start:
                     continue
@@ -228,6 +230,13 @@ def _nearest(series: dict[str, float], keys: list[str], target: str, tolerance: 
 
 def _build_rows(facts: dict[str, Any], *, quarterly: bool) -> list[dict[str, Any]]:
     tags = facts.get("tags") or {}
+    if not quarterly:
+        # A 10-Q can include trailing twelve-month cash flow figures. Duration
+        # alone would treat each of these as a new fiscal year (e.g. Amazon).
+        tags = {
+            key: [item for item in entries if len(item) == 4 or item[4] not in {"10-Q", "10-Q/A"}]
+            for key, entries in tags.items()
+        }
     duration: dict[str, dict[str, float]] = {}
     for item, candidates in DURATION_ITEMS.items():
         duration[item] = _series(
@@ -772,7 +781,7 @@ async def latest_fcf(symbol: str) -> dict[str, Any] | None:
         return None
 
     async def factory() -> dict[str, Any] | None:
-        cik = await sec.cik_for(symbol)
+        cik = MAG7_CIK.get(symbol) or await sec.cik_for(symbol)
         if not cik:
             return None
         facts = await _companyfacts(cik)
@@ -782,15 +791,25 @@ async def latest_fcf(symbol: str) -> dict[str, Any] | None:
         latest = rows[-1]
         if latest.get("fcf") is None:
             return None
+        previous = rows[-2] if len(rows) > 1 else {}
+        span = _span_days(previous["date"], latest["date"]) if previous else None
         return {
             "symbol": symbol,
             "date": latest.get("date"),
             "fcf": latest.get("fcf"),
             "ocf": latest.get("ocf"),
             "capex": latest.get("capex"),
+            "prior_capex": previous.get("capex") if span and 330 <= span <= 400 else None,
+            "buybacks": latest.get("buybacks"),
+            "dividends": latest.get("dividends_paid"),
+            "long_term_debt": latest.get("long_term_debt"),
+            "history": [
+                {k: item.get(k) for k in ("date", "ocf", "capex", "fcf", "long_term_debt")}
+                for item in rows[-5:] if item.get("fcf") is not None
+            ] if symbol in MAG7_CIK else [],
         }
 
-    return await cache.get(f"latest-fcf:v1:{symbol}", 24 * 3600, factory)
+    return await cache.get(f"latest-fcf:v4:{symbol}", 24 * 3600, factory)
 
 
 _WS_RE = re.compile(r"[\s\u00a0\u200b\u200c\u200d\ufeff]+")

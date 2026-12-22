@@ -2,8 +2,8 @@ import { api } from '../api.js';
 import { store } from '../store.js';
 import * as ui from '../ui.js';
 import * as charts from '../charts.js';
-import { $, $$, esc, fmtDate, fmtNum, fmtPct, fmtPrice, tone } from '../utils.js';
-import { asOfBadge, viewHead } from './common.js';
+import { $, $$, esc, fmtDate, fmtNum, fmtPct, fmtPrice, isNum, tone } from '../utils.js';
+import { asOfBadge, bindSections, viewHead } from './common.js';
 
 export const meta = {
   title: '自选研究',
@@ -148,6 +148,7 @@ export async function mount(root, params, ctx) {
   const { signal, isActive, navigate } = ctx;
   const state = {
     range: RANGES.includes(params.range) ? params.range : '3M',
+    section: params.section,
     sort: 'default',
     dir: -1,
     payload: null,
@@ -199,14 +200,29 @@ export async function mount(root, params, ctx) {
     if (submit) submit.disabled = busy;
   }
 
+  function clearCharts() {
+    $$('.chart, .watch-spark', results).forEach(charts.clear);
+  }
+
+  function drawSparklines(items) {
+    const bySymbol = new Map(items.map((item) => [item.symbol, item]));
+    $$('[data-spark]', results).forEach((el) => {
+      const item = bySymbol.get(el.dataset.spark);
+      if (item) charts.sparkline(el, item.spark || [], (item.change_pct || 0) >= 0);
+    });
+  }
+
   function render(payload) {
+    clearCharts();
+    setBusy(false);
     state.payload = payload;
     const summary = payload.summary || {};
     const items = payload.items || [];
     const sectors = payload.sectors || summary.sectors || [];
     const perf = payload.performance || {};
-    const strongest = [...items].sort((a, b) => Number(b.return_1m || -Infinity) - Number(a.return_1m || -Infinity))[0];
-    const weakest = [...items].sort((a, b) => Number(a.return_1m || Infinity) - Number(b.return_1m || Infinity))[0];
+    const ranked = items.filter((item) => isNum(item.return_1m)).sort((a, b) => b.return_1m - a.return_1m);
+    const strongest = ranked[0];
+    const weakest = ranked.at(-1);
     asOf.innerHTML = `${asOfBadge(payload.as_of)}<span class="pill info">${summary.count || items.length} 只自选</span>`;
     const warnings = payload.errors?.length || payload.warnings?.length
       ? ui.warnBanner([...(payload.errors || []), ...(payload.warnings || [])])
@@ -226,7 +242,17 @@ export async function mount(root, params, ctx) {
         ${summaryCard('平均相关性', fmtNum(summary.avg_correlation, 2), `离散度 ${fmtNum(summary.dispersion, 2)}% · 自选内部`) }
       </div>
 
-      <div class="watch-hero-grid">
+      <div class="section-holder">
+        <div class="section-tabs" data-sections role="group" aria-label="自选分析"></div>
+      <section class="panel" data-section="list" data-label="自选明细">
+        <div class="panel-head">
+          <div class="panel-title">自选明细 <span class="sub">点击列名排序 · 点击行进入个股研究</span></div>
+          <div class="panel-actions"><span class="field-hint">${esc(RANGE_LABELS[state.range])}等权指数</span></div>
+        </div>
+        <div class="panel-body flush">${renderTable(payload, state)}</div>
+      </section>
+
+      <div class="watch-hero-grid" data-section="performance" data-label="走势与结构">
         <section class="panel">
           <div class="panel-head">
             <div class="panel-title">自选等权指数 <span class="sub">起点 100 · 对照 ${esc(payload.benchmark || 'SPY')}</span></div>
@@ -256,54 +282,49 @@ export async function mount(root, params, ctx) {
         </section>
       </div>
 
-      <section class="panel section-gap">
-        <div class="panel-head">
-          <div class="panel-title">自选明细 <span class="sub">点击列名排序 · 点击行进入个股研究</span></div>
-          <div class="panel-actions"><span class="field-hint">${esc(RANGE_LABELS[state.range])}等权指数</span></div>
-        </div>
-        <div class="panel-body flush">${renderTable(payload, state)}</div>
-      </section>
-
-      <div class="watch-bottom-grid">
+      <div class="watch-bottom-grid" data-section="correlation" data-label="相关性与信号">
         <section class="panel">
           <div class="panel-head"><div class="panel-title">相关性矩阵 <span class="sub">共同日收益 · 近 1 年</span></div></div>
-          <div class="panel-body">
-            ${payload.correlation?.symbols?.length > 1 ? '<div class="chart" data-watch-corr style="height:auto"></div>' : ui.emptyState('样本不足', '至少需要两只拥有足够重合历史的标的。')}
+          <div class="panel-body matrix-scroll">
+            ${payload.correlation?.symbols?.length > 1 ? `<div class="chart" data-watch-corr style="height:${Math.max(310, payload.correlation.symbols.length * 35 + 64)}px;min-width:${payload.correlation.symbols.length * 48 + 64}px"></div>` : ui.emptyState('样本不足', '至少需要两只拥有足够重合历史的标的。')}
           </div>
         </section>
         <section class="panel">
           <div class="panel-head"><div class="panel-title">技术标签 <span class="sub">不做综合评分</span></div></div>
           <div class="panel-body watch-signal-list">${signalList(items)}</div>
         </section>
+      </div>
       </div>`;
 
-    if (perf.dates?.length) {
-      charts.performanceChart($('[data-watch-perf]', results), {
-        dates: perf.dates,
-        series: { watchlist: perf.equal_weight || [], benchmark: perf.benchmark || [] },
-        labels: { watchlist: '自选等权', benchmark: payload.benchmark || 'SPY' },
-      });
-    }
-    if (payload.correlation?.symbols?.length > 1) {
-      charts.correlationHeatmap($('[data-watch-corr]', results), payload.correlation);
-    }
-    items.forEach((item) => {
-      const el = $(`[data-spark="${item.symbol}"]`, results);
-      if (el) charts.sparkline(el, item.spark || [], (item.change_pct || 0) >= 0);
+    bindSections(results, state.section, (key, panel, firstVisit) => {
+      state.section = key;
+      if (!firstVisit) return charts.resizeAll();
+      if (key === 'list') drawSparklines(items);
+      if (key === 'performance' && perf.dates?.length) {
+        charts.performanceChart($('[data-watch-perf]', panel), {
+          dates: perf.dates,
+          series: { watchlist: perf.equal_weight || [], benchmark: perf.benchmark || [] },
+          labels: { watchlist: '自选等权', benchmark: payload.benchmark || 'SPY' },
+        });
+      }
+      if (key === 'correlation' && payload.correlation?.symbols?.length > 1) {
+        charts.correlationHeatmap($('[data-watch-corr]', panel), payload.correlation);
+      }
     });
-    setBusy(false);
   }
 
   async function analyze() {
+    const token = ++state.token;
+    controller?.abort();
     const symbols = store.watchlist();
     if (!symbols.length) {
+      clearCharts();
+      setBusy(false);
       state.payload = null;
       asOf.innerHTML = '<span class="pill info">本地自选</span>';
       results.innerHTML = `<section class="panel">${ui.emptyState('自选里还没有股票', '在上方输入代码加入自选，或从个股页点击“加入自选”。')}</section>`;
       return;
     }
-    const token = ++state.token;
-    controller?.abort();
     controller = new AbortController();
     setBusy(true);
     if (!state.payload) results.innerHTML = `<section class="panel">${ui.loadingInline('正在分析自选股…')}</section>`;
@@ -316,6 +337,7 @@ export async function mount(root, params, ctx) {
       render(payload);
     } catch (error) {
       if (error?.name === 'AbortError' || state.disposed || token !== state.token) return;
+      clearCharts();
       results.innerHTML = `<section class="panel">${ui.errorPanel(error.message || '自选分析加载失败')}</section>`;
       ui.bindRetry(results, analyze);
       setBusy(false);
@@ -361,6 +383,9 @@ export async function mount(root, params, ctx) {
     const button = event.target.closest('[data-range]');
     if (!button || state.busy || button.dataset.range === state.range) return;
     state.range = button.dataset.range;
+    const query = new URLSearchParams(location.hash.split('?')[1]);
+    query.set('range', state.range);
+    history.replaceState(null, '', '#/watchlist?' + query);
     $$('[data-watch-range] button', root).forEach((item) => item.classList.toggle('active', item.dataset.range === state.range));
     analyze();
   });
@@ -371,7 +396,7 @@ export async function mount(root, params, ctx) {
       ui.toast('至少需要 2 只自选才能对比', 'warn');
       return;
     }
-    navigate(`#/compare?symbols=${encodeURIComponent(symbols.join(','))}`);
+    navigate(`#/compare?symbols=${encodeURIComponent(symbols.join(','))}&range=${state.range}`);
   });
 
   $('[data-watch-portfolio]', root).addEventListener('click', () => {
@@ -405,10 +430,7 @@ export async function mount(root, params, ctx) {
           const wrap = table.closest('.watch-table-wrap');
           $$('.watch-spark', results).forEach((el) => charts.clear(el));
           wrap.outerHTML = renderTable(state.payload, state);
-          (state.payload.items || []).forEach((item) => {
-            const el = $(`[data-spark="${item.symbol}"]`, results);
-            if (el) charts.sparkline(el, item.spark || [], (item.change_pct || 0) >= 0);
-          });
+          drawSparklines(state.payload.items || []);
         }
       }
       return;

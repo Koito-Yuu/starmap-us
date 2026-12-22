@@ -1,12 +1,13 @@
 import { esc, fmtAsOf, fmtNewsTime, safeUrl } from '../utils.js';
 import { emptyState, icon } from '../ui.js';
 
+export const briefLink = '<a class="btn small" href="#/brief">跨资产晨报</a>';
+
 export function viewHead({ eyebrow = '', title = '', sub = '', actions = '' }) {
   return `
     <div class="view-head">
       <div>
-        ${eyebrow ? `<div class="eyebrow">${esc(eyebrow)}</div>` : ''}
-        <h2>${esc(title)}</h2>
+        <h2>${esc(title)}${eyebrow ? `<span class="head-label">${esc(eyebrow)}</span>` : ''}</h2>
         ${sub ? `<p class="sub">${esc(sub)}</p>` : ''}
       </div>
       ${actions ? `<div class="head-actions">${actions}</div>` : ''}
@@ -67,4 +68,42 @@ export function newsList(items, { limit = 8, emptyTitle = '暂无相关资讯' }
         })
         .join('')}
     </div>`;
+}
+
+// Persist the selected research section in the URL without remounting its page.
+export function bindSections(root, initial, onSelect) {
+  const panels = Array.from(root.querySelectorAll('.section-holder > [data-section]'));
+  const nav = root.querySelector('[data-sections]');
+  nav.innerHTML = panels.map((p) =>
+    `<button type="button" data-section-key="${esc(p.dataset.section)}" aria-controls="section-${esc(p.dataset.section)}">${esc(p.dataset.label)}</button>`
+  ).join('');
+  const visited = new Set();
+  const select = (key, clicked = false) => {
+    const panel = panels.find((p) => p.dataset.section === key) || panels[0];
+    for (const p of panels) {
+      p.id = 'section-' + p.dataset.section;
+      p.hidden = p !== panel;
+    }
+    for (const b of nav.children) {
+      const active = b.dataset.sectionKey === panel.dataset.section;
+      b.setAttribute('aria-pressed', String(active));
+      if (active) nav.scrollLeft = Math.max(0, b.offsetLeft - (nav.clientWidth - b.offsetWidth) / 2);
+    }
+    if (clicked) {
+      const [path, query] = location.hash.split('?');
+      const search = new URLSearchParams(query);
+      search.set('section', panel.dataset.section);
+      history.replaceState(null, '', path + '?' + search);
+      const top = nav.parentElement.getBoundingClientRect().top;
+      const bar = document.querySelector('.workspace-bar').offsetHeight;
+      if (top < bar) window.scrollBy({ top: top - bar, behavior: 'instant' });
+    }
+    onSelect(panel.dataset.section, panel, !visited.has(panel));
+    visited.add(panel);
+  };
+  nav.onclick = (event) => {
+    const b = event.target.closest('[data-section-key]');
+    if (b && b.getAttribute('aria-pressed') !== 'true') select(b.dataset.sectionKey, true);
+  };
+  select(initial);
 }

@@ -18,7 +18,7 @@ import {
   safeUrl,
   tone,
 } from '../utils.js';
-import { statCard, viewHead } from './common.js';
+import { bindSections, statCard, viewHead } from './common.js';
 import { renderMdaReport } from './mda-report.js';
 import {
   CHANNEL_PARAMS,
@@ -682,6 +682,9 @@ export async function mount(root, params, ctx) {
 
       ${priceStats}
 
+      <div class="section-holder stock-sections">
+      <div class="section-tabs" data-sections role="group" aria-label="公司研究"></div>
+      <div data-section="price" data-label="行情与技术">
       <div class="stock-main-grid">
         <section class="panel technical-panel">
           <div class="panel-head">
@@ -735,6 +738,8 @@ export async function mount(root, params, ctx) {
         </section>
       </div>
 
+      </div>
+      <div data-section="financials" data-label="财务与现金流">
       <div class="fundamentals-grid">
         <section class="panel">
           <div class="panel-head">
@@ -783,7 +788,9 @@ export async function mount(root, params, ctx) {
         </div>
       </section>
 
-      <section class="panel section-gap" data-mda-panel>
+      </div>
+      <div data-section="mda" data-label="管理层讨论">
+      <section class="panel" data-mda-panel>
         <div class="panel-head">
           <div class="panel-title">MD&amp;A 文本洞察 <span class="tag">EDGAR NLP</span></div>
           <div class="panel-actions">
@@ -798,7 +805,9 @@ export async function mount(root, params, ctx) {
         </div>
       </section>
 
-      <div class="detail-grid section-gap">
+      </div>
+      <div data-section="company" data-label="公司与同业">
+      <div class="detail-grid">
         <section class="panel">
           <div class="panel-head"><div class="panel-title">分析师观点 <span class="sub">公开评级与盈利数据</span></div></div>
           <div class="panel-body">${analystBlock(data.analyst, data.earnings_surprise)}</div>
@@ -817,7 +826,9 @@ export async function mount(root, params, ctx) {
         <div class="panel-body flush">${peersBlock(data.peers)}</div>
       </section>
 
-      <div class="detail-grid section-gap">
+      </div>
+      <div data-section="filings" data-label="申报与新闻">
+      <div class="detail-grid">
         <section class="panel">
           <div class="panel-head"><div class="panel-title">SEC 申报 <span class="tag">EDGAR</span></div></div>
           <div class="panel-body">${filingsBlock(data.filings)}</div>
@@ -831,7 +842,7 @@ export async function mount(root, params, ctx) {
       <section class="panel section-gap">
         <div class="panel-head">
           <div class="panel-title">个股新闻 <span class="sub">公开资讯</span></div>
-          <div class="panel-actions"><a class="btn small ghost" href="#/overview">市场快讯</a></div>
+          <div class="panel-actions"><a class="btn small ghost" href="#/overview?section=news">市场快讯</a></div>
         </div>
         <div class="panel-body">
           ${
@@ -853,6 +864,7 @@ export async function mount(root, params, ctx) {
           }
         </div>
       </section>
+      </div></div>
     </section>`;
 
   let financialMode = initialFinancialMode;
@@ -1315,7 +1327,7 @@ export async function mount(root, params, ctx) {
   });
 
   function onChartKeydown(event) {
-    if (disposed || !isActive() || event.defaultPrevented) return;
+    if (disposed || !isActive() || event.defaultPrevented || chartEl.closest('[hidden]')) return;
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const target = event.target;
     if (
@@ -1488,17 +1500,18 @@ export async function mount(root, params, ctx) {
     });
   });
 
-  if (!financialView.chart) {
-    const finChart = $('[data-fin-chart]', root);
-    charts.financialsChart(finChart, initialFinancialRows, initialFinancialMode);
-  }
-
-  const initialChart = data.chart || {};
-  if (!paintChartPayload(initialChart, initialChart.range || '1Y')) {
-    loadChart('1Y');
-  }
-  loadStatements();
-  loadMda();
+  const visited = new Set();
+  bindSections(root, params.section, (section) => {
+    if (visited.has(section)) return charts.resizeAll();
+    visited.add(section);
+    if (section === 'price') {
+      const initialChart = data.chart || {};
+      if (!paintChartPayload(initialChart, initialChart.range || '1Y')) loadChart('1Y');
+    } else if (section === 'financials') {
+      if (!financialView.chart) charts.financialsChart($('[data-fin-chart]', root), initialFinancialRows, initialFinancialMode);
+      loadStatements();
+    } else if (section === 'mda') loadMda();
+  });
 
   let quoteTimer = 0;
   let quoteBusy = false;

@@ -54,6 +54,20 @@ HTTP_TIMEOUT = 24.0
 HTTP_RETRIES = 2
 
 US_MARKETS = (105, 106, 107)
+# Fixed cohort, verified against https://www.sec.gov/files/company_tickers.json
+MAG7_CIK = {
+    "AAPL": "0000320193", "MSFT": "0000789019", "NVDA": "0001045810",
+    "AMZN": "0001018724", "GOOGL": "0001652044", "META": "0001326801",
+    "TSLA": "0001318605",
+}
+MAG7 = tuple(MAG7_CIK)
+CREDIT_SERIES = {
+    "ig": "BAMLC0A0CM",
+    "hy": "BAMLH0A0HYM2",
+    "bb": "BAMLH0A1HYBB",
+    "b": "BAMLH0A2HYB",
+    "ccc": "BAMLH0A3HYC",
+}
 MARKET_NAMES = {105: "NASDAQ", 106: "NYSE", 107: "AMEX"}
 MARKET_SUFFIX = {105: "O", 106: "N", 107: "A"}
 
@@ -99,13 +113,19 @@ MACRO_SERIES = {
     "WRESBAL": {"label": "银行准备金余额", "unit": "million USD", "freq": "w", "kind": "liquidity"},
     "VIXCLS": {"label": "VIX 恐慌指数", "unit": "", "freq": "d", "kind": "volatility"},
     "DTWEXBGS": {"label": "美元指数（广义）", "unit": "", "freq": "d", "kind": "dollar"},
+    "DEXJPUS": {"label": "美元兑日元", "unit": "JPY/USD", "freq": "d", "kind": "dollar"},
     "GDPC1": {"label": "美国实际 GDP 同比", "unit": "%", "freq": "q", "kind": "growth", "yoy": True},
     "UMCSENT": {"label": "密歇根消费者信心", "unit": "", "freq": "m", "kind": "sentiment"},
     "T10Y3M": {"label": "10Y-3M 利差", "unit": "%", "freq": "d", "kind": "spread"},
+    "DFII5": {"label": "5 年期实际收益率", "unit": "%", "freq": "d", "kind": "rate"},
     "DFII10": {"label": "10 年期实际收益率", "unit": "%", "freq": "d", "kind": "rate"},
     "T10YIE": {"label": "10 年期盈亏平衡通胀", "unit": "%", "freq": "d", "kind": "inflation"},
     "T5YIFR": {"label": "5y5y 远期通胀预期", "unit": "%", "freq": "d", "kind": "inflation"},
-    "BAMLH0A0HYM2": {"label": "美国高收益债 OAS", "unit": "%", "freq": "d", "kind": "credit"},
+    CREDIT_SERIES["ig"]: {"label": "美国投资级债 OAS", "unit": "%", "freq": "d", "kind": "credit"},
+    CREDIT_SERIES["hy"]: {"label": "美国高收益债 OAS", "unit": "%", "freq": "d", "kind": "credit"},
+    CREDIT_SERIES["bb"]: {"label": "美国 BB 级债 OAS", "unit": "%", "freq": "d", "kind": "credit"},
+    CREDIT_SERIES["b"]: {"label": "美国单 B 级债 OAS", "unit": "%", "freq": "d", "kind": "credit"},
+    CREDIT_SERIES["ccc"]: {"label": "美国 CCC 及以下债 OAS", "unit": "%", "freq": "d", "kind": "credit"},
     "BAA10Y": {"label": "Baa-10Y 信用利差", "unit": "%", "freq": "d", "kind": "credit"},
     "NFCI": {"label": "芝加哥联储金融条件指数", "unit": "index", "freq": "w", "kind": "conditions"},
     "CFNAI": {"label": "芝加哥联储全国活动指数", "unit": "index", "freq": "m", "kind": "activity"},

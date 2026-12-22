@@ -1,0 +1,40 @@
+.landing { max-width: 1390px; padding: 0 5%; margin: auto; }
+.landing > header, .landing header nav, .landing .intro, .landing .destinations { display: flex; align-items: center; }
+.landing > header { min-height: 86px; border-bottom: 1px solid var(--border); gap: 42px; }
+.landing .logo { padding: 0; }
+.landing header nav { margin-left: auto; gap: 32px; }
+.landing header nav a { color: var(--text-dim); }
+.landing header nav a:hover { color: var(--text); }
+.intro { padding: clamp(52px, 10vh, 134px) 0; gap: 5%; justify-content: space-between; }
+.intro-copy { width: 39%; }
+.intro-copy > div { color: var(--accent); font-weight: 580; letter-spacing: .12em; font-size: 12px; }
+.intro h1 { font-size: clamp(40px, 4.6vw, 69px); letter-spacing: -.025em; line-height: 1.22; margin: 22px 0; }
+.intro h1 span { color: var(--accent); }
+.intro-copy p { color: var(--text-dim); max-width: 380px; line-height: 1.95; font-size: 16px; }
+.intro .btn { height: 46px; padding-inline: 20px; margin-top: 34px; gap: 18px; }
+.intro .btn span { font-size: 21px; }
+.preview { width: 56%; background: linear-gradient(140deg, #172439, var(--surface) 65%); box-shadow: 0 24px 90px rgba(40, 77, 170,.12); }
+.preview .desk-title { border-bottom: 1px solid var(--border); }
+.preview .desk-title span { color: var(--text-mute); font-size: 12px; }
+#preview-chart { height: clamp(225px, 21vw, 318px); margin: 12px; width: auto; }
+#preview-data { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; border-top: 1px solid var(--border); padding: 17px 22px; font-size: 12px; color: var(--text-mute); }
+#preview-data b { display: block; font-size: 15px; font-weight: 570; }
+.destinations { gap: 4%; padding: 24px 0 34px; border-block: 1px solid var(--border); }
+.destinations a { align-self: stretch; flex: 1; line-height: 1.8; color: var(--text-dim); }
+.destinations span { display: flex; justify-content: space-between; font-size: 18px; font-weight: 560; color: var(--text); margin-bottom: 8px; }
+.destinations a:hover span, .destinations b { color: var(--accent); }
+.landing > footer { color: var(--text-mute); padding: 26px 0; font-size: 12px; }
+@media (max-width: 840px) {
+  .landing .intro, .landing .destinations { flex-direction: column; align-items: stretch; gap: 30px; }
+  .intro-copy, .preview { width: 100%; }
+  .landing header nav { display: none; }
+  .landing > header { justify-content: space-between; gap: 12px; min-height: 66px; }
+  .intro { padding-block: 40px; }
+  .intro-copy p { max-width: 100%; font-size: 14px; }
+  .intro h1 { margin-block: 15px; }
+  .intro .btn { margin-top: 22px; }
+  #preview-data { font-size: 10.5px; padding: 12px; gap: 6px; }
+  #preview-data b { font-size: 11px; }
+  .preview .desk-title { padding-block: 10px; gap: 3px; }
+  .preview .desk-title span { font-size: 10px; }
+}

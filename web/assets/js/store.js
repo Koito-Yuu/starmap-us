@@ -89,6 +89,7 @@ export const store = {
     }
     return {
       scheme: value.scheme === 'cn' ? 'cn' : 'us',
+      themeUserSet: Boolean(value.themeUserSet),
       theme: value.themeUserSet
         ? value.theme === 'light' ? 'light' : 'dark'
         : 'dark',

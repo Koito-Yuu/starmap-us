@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from server.config import WEB_DIR
-from server.data import eastmoney
+from server.data import eastmoney, hub
 from server.data.http import UpstreamError, close_all
 from server.routers import compare, funds, macro, market, portfolio, screener, signals, stocks, volatility, watchlist
 
@@ -42,8 +42,10 @@ async def lifespan(app: FastAPI):
             logger.warning("%s预热失败：%s", label, exc)
 
     async def warm() -> None:
-        # 首页优先；随后并行预热其余页面，避免多个全市场扫描同时争抢上游。
-        await warm_one("市场总览", lambda: market.overview(universe_limit=3000))
+        await asyncio.gather(
+            warm_one("跨资产晨报", macro.cross_asset_brief, 15.0),
+            warm_one("市场总览", lambda: market.overview(universe_limit=3000)),
+        )
         await asyncio.gather(
             warm_one("选股快照", lambda: eastmoney.screener_universe(14000), 75.0),
             warm_one("市场信号", signals.overview),
@@ -54,10 +56,13 @@ async def lifespan(app: FastAPI):
         )
 
     task = asyncio.create_task(warm())
-    logger.info("星图启动：http://127.0.0.1:8000")
-    yield
-    task.cancel()
-    await close_all()
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await hub.close()
+        await close_all()
 
 
 app = FastAPI(
@@ -99,7 +104,7 @@ async def static_cache_policy(request: Request, call_next):
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     elif path.startswith("/assets/fonts/"):
         response.headers["Cache-Control"] = "public, max-age=2592000"
-    elif path == "/" or path.endswith((".html", ".js", ".css")):
+    elif path in {"/", "/app"} or path.endswith((".html", ".js", ".css")):
         response.headers["Cache-Control"] = "no-cache"
     return response
 

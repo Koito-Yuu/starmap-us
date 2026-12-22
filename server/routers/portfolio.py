@@ -10,21 +10,11 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Request
 
-from server.data import analysis, eastmoney, nasdaq
+from server.data import analysis, eastmoney
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
 ET = ZoneInfo("America/New_York")
-
-BENCHMARK_DAYS = {
-    "1M": 45,
-    "3M": 110,
-    "6M": 220,
-    "YTD": 300,
-    "1Y": 420,
-    "3Y": 1150,
-    "5Y": 1900,
-}
 
 ALLOWED_RANGES = ("1Y", "3Y", "5Y")
 ALLOWED_REBALANCE = ("buy_hold", "monthly", "quarterly", "annual")
@@ -119,7 +109,6 @@ async def backtest(request: Request) -> dict[str, Any]:
     benchmark_symbol = params["benchmark"]
     warnings: list[str] = []
     semaphore = asyncio.Semaphore(5)
-    raw_symbols: list[str] = []
 
     async def fetch_universe() -> dict[str, Any]:
         try:
@@ -137,53 +126,42 @@ async def backtest(request: Request) -> dict[str, Any]:
             warnings.append("实时行情暂不可用，名称与行业信息可能不完整")
             return []
 
-    async def fetch_benchmark() -> list[dict[str, Any]]:
-        days = BENCHMARK_DAYS[range_name]
-        try:
-            bars = await nasdaq.historical_etf(benchmark_symbol, days)
-            if not bars:
-                warnings.append(f"基准 {benchmark_symbol} 历史行情为空，已跳过基准对比。")
-            return bars or []
-        except Exception as exc:
-            logger.info("portfolio benchmark %s failed: %s", benchmark_symbol, exc)
-            warnings.append(f"基准 {benchmark_symbol} 历史行情暂不可用，已跳过基准对比。")
-            return []
-
-    async def fetch_bars(item: dict[str, Any]) -> dict[str, Any]:
-        symbol = item["symbol"]
+    async def fetch_bars(symbol: str) -> dict[str, Any]:
         async with semaphore:
             try:
                 data = await eastmoney.candles(symbol, range_name)
             except Exception as exc:
                 logger.info("portfolio candles failed for %s: %s", symbol, exc)
-                warnings.append(f"{symbol} 历史行情暂不可用")
-                return {"symbol": symbol, "bars": [], "source": None, "price_basis": None}
-        if not isinstance(data, dict):
-            warnings.append(f"{symbol} 历史行情暂不可用")
-            return {"symbol": symbol, "bars": [], "source": None, "price_basis": None}
-        bars = data.get("bars") or []
-        source = data.get("source")
-        price_basis = data.get("price_basis")
-        if not bars:
-            warnings.append(f"{symbol} 历史行情暂不可用")
-        elif source == "nasdaq" or price_basis == "raw":
-            raw_symbols.append(symbol)
-        elif source != "eastmoney" or price_basis not in (None, "forward_adjusted"):
-            raw_symbols.append(symbol)
+                data = {}
         return {
             "symbol": symbol,
             "name": data.get("name"),
-            "bars": bars,
-            "source": source,
-            "price_basis": price_basis,
+            "bars": data.get("bars") or [],
+            "source": data.get("source"),
+            "price_basis": data.get("price_basis"),
+            "degraded": bool(data.get("degraded")),
         }
 
-    universe_data, quote_list, benchmark_bars, bars_results = await asyncio.gather(
-        fetch_universe(),
-        fetch_quotes(),
-        fetch_benchmark(),
-        asyncio.gather(*(fetch_bars(item) for item in holdings)),
+    # Use the same daily history and adjustment policy for every leg, including the benchmark.
+    requested = list(dict.fromkeys([*symbols, benchmark_symbol]))
+    universe_data, quote_list, histories = await asyncio.gather(
+        fetch_universe(), fetch_quotes(),
+        asyncio.gather(*(fetch_bars(symbol) for symbol in requested)),
     )
+    by_symbol = {item["symbol"]: item for item in histories}
+    benchmark_data = by_symbol[benchmark_symbol]
+    benchmark_bars = benchmark_data["bars"]
+    if not benchmark_bars:
+        warnings.append(f"缺少 {benchmark_symbol} 日线，已跳过基准对比。")
+    stale = [row["symbol"] for row in histories if row["degraded"]]
+    if stale:
+        warnings.append(f"{'、'.join(stale)} 使用本地历史缓存，请核对回测截止日。")
+    raw = [row["symbol"] for row in histories if row["bars"] and row["price_basis"] == "raw"]
+    if raw:
+        warnings.append(f"{'、'.join(raw)} 为未复权价格，分红或拆股可能影响结果。")
+        if len(raw) != len(histories) and benchmark_bars:
+            warnings.append("持仓与基准复权口径不一致，已跳过基准对比。")
+            benchmark_bars = []
 
     universe_map = {
         str(item.get("symbol") or "").strip().upper(): item
@@ -198,8 +176,8 @@ async def backtest(request: Request) -> dict[str, Any]:
     bars_map: dict[str, dict[str, Any]] = {}
     names: dict[str, str] = {}
     sector_map: dict[str, str] = {}
-    for result in bars_results:
-        symbol = result["symbol"]
+    for symbol in symbols:
+        result = by_symbol[symbol]
         bars_map[symbol] = result
         quote = quote_map.get(symbol) or {}
         universe_item = universe_map.get(symbol) or {}
@@ -213,11 +191,6 @@ async def backtest(request: Request) -> dict[str, Any]:
         sector = universe_item.get("industry") or quote.get("industry")
         if sector:
             sector_map[symbol] = str(sector)
-
-    if raw_symbols:
-        warnings.append(
-            f"{len(set(raw_symbols))} 只成分使用未复权或非东方财富行情，复权口径差异可能影响收益；来源见成分表。"
-        )
 
     result = analysis.backtest_portfolio(
         [
@@ -239,7 +212,7 @@ async def backtest(request: Request) -> dict[str, Any]:
     result["benchmark"] = benchmark_symbol
     result["rebalance"] = rebalance
     benchmark_used = bool(result.get("performance", {}).get("benchmark"))
-    result["benchmark_source"] = "nasdaq" if benchmark_used else None
-    result["benchmark_price_basis"] = "raw" if benchmark_used else None
+    result["benchmark_source"] = benchmark_data["source"] if benchmark_used else None
+    result["benchmark_price_basis"] = benchmark_data["price_basis"] if benchmark_used else None
     result["ex_fees"] = True
     return result

@@ -2,7 +2,7 @@ import { api } from '../api.js';
 import * as ui from '../ui.js';
 import * as charts from '../charts.js';
 import { $, $$, esc, fmtPct, fmtPrice, fmtNum, isNum, tone } from '../utils.js';
-import { asOfBadge, viewHead } from './common.js';
+import { asOfBadge, bindSections, viewHead } from './common.js';
 
 export const meta = {
   title: '多股对比',
@@ -22,14 +22,14 @@ const METRIC_ROWS = [
   { key: 'sharpe', label: '夏普比率', hint: '(年化收益 - 无风险利率) / 波动率', format: (value) => fmtNum(value, 2), best: 'max' },
   { key: 'sortino', label: '索提诺比率', hint: '仅惩罚下行波动的风险调整收益', format: (value) => fmtNum(value, 2), best: 'max' },
   { key: 'max_drawdown', label: '最大回撤', hint: '区间内从峰值到谷值的最大跌幅', format: (value) => fmtPct(value), best: 'max' },
-  { key: 'var_95', label: 'VaR 95%', hint: '95% 置信度下的单日最大预期亏损', format: (value) => fmtPct(value, 2, false), best: 'min' },
+  { key: 'var_95', label: 'VaR 95%', hint: '历史日损失的第 95 百分位', format: (value) => fmtPct(value, 2, false), best: 'min' },
   { key: 'cvar_95', label: 'CVaR 95%', hint: '尾部 5% 极端亏损的平均值', format: (value) => fmtPct(value, 2, false), best: 'min' },
   { key: 'beta', label: 'Beta', hint: '相对 SPY 的系统性风险暴露', format: (value) => fmtNum(value, 2), best: null },
   { key: 'correlation', label: '与 SPY 相关性', hint: '日收益相关系数', format: (value) => fmtNum(value, 2), best: null },
 ];
 
-function buildHash(symbols, range) {
-  return `#/compare?symbols=${encodeURIComponent(symbols.join(','))}&range=${encodeURIComponent(range)}`;
+function buildHash(symbols, range, section) {
+  return `#/compare?symbols=${encodeURIComponent(symbols.join(','))}&range=${encodeURIComponent(range)}&section=${section}`;
 }
 
 function sanitizeSymbols(raw) {
@@ -131,22 +131,24 @@ export async function mount(root, params, ctx) {
           <button type="button" class="btn small" data-add>${ui.icon('plus', 13)}添加</button>
         </div>
       </div>
-      <div class="quick-symbols">
+      <div class="compare-options">
+        <div class="quick-symbols">
         <span class="qlabel">快速添加</span>
         ${QUICK_SYMBOLS.map(
           (symbol) => `<button type="button" data-quick="${symbol}" ${symbols.includes(symbol) ? 'disabled' : ''}>${symbol}</button>`,
         ).join('')}
+        </div>
+        <div class="seg" data-range-seg>
+          ${RANGES.map((item) => `<button type="button" data-range="${item}" class="${item === range ? 'active' : ''}">${item}</button>`).join('')}
+        </div>
       </div>
 
-      <div class="compare-main">
+      <div class="section-holder">
+      <div class="section-tabs" data-sections role="group" aria-label="比较维度"></div>
+      <div class="compare-main" data-section="performance" data-label="走势与相关性">
         <section class="panel">
           <div class="panel-head">
             <div class="panel-title">归一化走势 <span class="sub">起点 = 100</span></div>
-            <div class="panel-actions">
-              <div class="seg" data-range-seg>
-                ${RANGES.map((item) => `<button type="button" data-range="${item}" class="${item === range ? 'active' : ''}">${item}</button>`).join('')}
-              </div>
-            </div>
           </div>
           <div class="chart-body">
             ${
@@ -164,14 +166,14 @@ export async function mount(root, params, ctx) {
           <div class="chart-body">
             ${
               (data.correlation?.symbols || []).length > 1
-                ? '<div class="chart" data-correlation style="height:352px"></div>'
+                ? '<div class="matrix-scroll"><div class="chart" data-correlation style="height:352px;min-width:320px"></div></div>'
                 : ui.emptyState('需要至少两只标的', '添加更多标的后可计算收益相关性。')
             }
           </div>
         </section>
       </div>
 
-      <div class="compare-insights">
+      <div class="compare-insights" data-section="risk" data-label="回撤与风险">
         <section class="panel">
           <div class="panel-head">
             <div class="panel-title">回撤曲线 <span class="sub">距区间峰值回落</span></div>
@@ -201,7 +203,7 @@ export async function mount(root, params, ctx) {
         </section>
       </div>
 
-      <section class="panel">
+      <section class="panel" data-section="metrics" data-label="指标对照">
         <div class="panel-head">
           <div class="panel-title">风险收益对比 <span class="sub">区间 ${esc(range)}</span></div>
           <div class="panel-actions"><span class="field-hint">高亮为同组最优</span></div>
@@ -235,35 +237,34 @@ export async function mount(root, params, ctx) {
                 <p><b>索提诺比率</b> 只考虑下行波动，更贴近实际亏损风险。</p>
                 <p><b>最大回撤</b> 区间内最深的净值回撤，越接近 0 越好。</p>
                 <p><b>VaR / CVaR</b> 历史模拟法估计的单日尾部亏损，越低越好。</p>
-                <p><b>Beta</b> 相对 SPY 的系统性风险，大于 1 表示波动放大。</p>
-                <p><b>相关性</b> 分散化参考，组合内低相关标的越多越好。</p>
+                <p><b>Beta</b> 衡量收益对 SPY 收益变化的敏感度。</p>
+                <p><b>相关性</b> 反映历史收益的线性关系，压力期可能发生变化。</p>
               </div>`
             : ui.emptyState('对比结果为空', '所选标的均未能获取足够的历史行情，请更换代码或区间。')
         }
       </section>
+      </div>
     </section>`;
 
-  if (hasChart) {
-    charts.performanceChart($('[data-performance]', root), {
-      dates: data.performance.dates,
-      series: data.performance.series,
-      labels,
-      benchmarkName: data.benchmark || 'SPY',
-    });
-  }
-  if (hasDrawdown) {
-    charts.drawdownChart($('[data-drawdown]', root), {
-      dates: data.drawdown.dates,
-      series: data.drawdown.series,
-      labels,
-    });
-  }
-  if (metrics.length) {
-    charts.riskReturnScatter($('[data-risk-return]', root), metrics, { labels });
-  }
-  if ((data.correlation?.symbols || []).length > 1) {
-    charts.correlationHeatmap($('[data-correlation]', root), data.correlation);
-  }
+  let section;
+  bindSections(root, params.section, (key, panel, firstVisit) => {
+    section = key;
+    if (!firstVisit) return charts.resizeAll();
+    if (key === 'performance') {
+      if (hasChart) {
+        charts.performanceChart($('[data-performance]', panel), {
+          ...data.performance, labels, benchmarkName: data.benchmark || 'SPY',
+        });
+      }
+      if ((data.correlation?.symbols || []).length > 1) {
+        charts.correlationHeatmap($('[data-correlation]', panel), data.correlation);
+      }
+    }
+    if (key === 'risk') {
+      if (hasDrawdown) charts.drawdownChart($('[data-drawdown]', panel), { ...data.drawdown, labels });
+      if (metrics.length) charts.riskReturnScatter($('[data-risk-return]', panel), metrics, { labels });
+    }
+  });
 
   METRIC_ROWS.forEach((row) => {
     if (!row.best) return;
@@ -274,7 +275,7 @@ export async function mount(root, params, ctx) {
   });
 
   function go(nextSymbols, nextRange = range) {
-    window.location.hash = buildHash(nextSymbols, nextRange);
+    window.location.hash = buildHash(nextSymbols, nextRange, section);
   }
 
   const input = $('[data-symbol-input]', root);

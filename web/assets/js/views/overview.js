@@ -1,3 +1,4 @@
+import { segments, pressed } from './research.js';
 import { api } from '../api.js';
 import * as ui from '../ui.js';
 import * as charts from '../charts.js';
@@ -14,7 +15,7 @@ import {
   isNum,
   tone,
 } from '../utils.js';
-import { asOfBadge, newsList, viewHead } from './common.js';
+import { asOfBadge, bindSections, newsList, viewHead } from './common.js';
 
 export const meta = {
   title: '市场总览',
@@ -27,7 +28,7 @@ function indexCards(data) {
   }
   return data.indices
     .map((item) => {
-      const change = Number(item.change_pct);
+      const change = item.change_pct;
       return `
         <article class="index-card" data-index-card="${esc(item.symbol)}">
           <div class="index-head">
@@ -57,7 +58,7 @@ function moverRows(items, kind) {
       const change = item.change_pct;
       const third = kind === 'active' ? `${fmtCompact(item.amount)}<small> 美元</small>` : fmtPct(change);
       return `
-        <div class="mover-row" data-symbol="${esc(item.symbol)}">
+        <div class="mover-row" role="link" tabindex="0" data-symbol="${esc(item.symbol)}">
           <div class="mover-id">
             <span class="mover-rank">${String(index + 1).padStart(2, '0')}</span>
             <span class="mover-sym">${esc(item.symbol)}</span>
@@ -108,10 +109,10 @@ function sectorRows(sectors) {
     <div class="sector-list">
       ${sectors
         .map((item) => {
-          const change = Number(item.change_pct) || 0;
-          const width = Math.max(2, (Math.abs(change) / maxAbs) * 100);
+          const change = item.change_pct;
+          const width = isNum(change) && change !== 0 ? Math.max(2, Math.abs(change) / maxAbs * 100) : 0;
           return `
-            <div class="sector-row" data-symbol="${esc(item.symbol)}" title="查看 ${esc(item.etf_name || item.symbol)} 行情">
+            <div class="sector-row" role="link" tabindex="0" data-symbol="${esc(item.symbol)}" title="查看 ${esc(item.etf_name || item.symbol)} 行情">
               <div class="sector-name">${esc(item.name)}<small>${esc(item.symbol)}</small></div>
               <div class="sector-track"><div class="sector-fill ${change >= 0 ? 'pos' : 'neg'}" style="width:${width}%"></div></div>
               <div class="sector-pct ${tone(change)}">${fmtPct(change)}</div>
@@ -147,7 +148,7 @@ function earningsRows(items) {
   return `<div class="earn-list">${items
     .map(
       (item) => `
-        <div class="earn-row" data-symbol="${esc(item.symbol)}" title="${esc(`${item.symbol} · ${item.name || ''} · 市值 ${fmtCompact(item.market_cap)}`)}">
+        <div class="earn-row" role="link" tabindex="0" data-symbol="${esc(item.symbol)}" title="${esc(`${item.symbol} · ${item.name || ''} · 市值 ${fmtCompact(item.market_cap)}`)}">
           <div class="earn-date">${esc(fmtDate(item.date, 'short'))}<span class="earn-time">${esc(item.time_label || '待定')}</span></div>
           <div class="earn-main">
             <div class="earn-sym">${esc(item.symbol)}</div>
@@ -172,197 +173,151 @@ export async function mount(root, params, ctx) {
   }
   if (!isActive()) return undefined;
 
-  const status = data.status || {};
-  const universe = data.universe || {};
   const sparkLength = Math.max(
     0,
     ...Object.values(data.sparklines || {}).map((values) => (Array.isArray(values) ? values.length : 0)),
   );
-  const warnings = ui.warnBanner(data.warnings || []);
-  const actions = `
-    <span data-overview-asof>${asOfBadge(data.as_of)}</span>
-    <span class="pill ${status.state === 'open' ? 'positive' : 'neutral'}">${esc(status.label || '休市')}</span>
-    <a class="btn small" href="#/screener">${ui.icon('filter', 13)}智能选股</a>`;
+  const actions = `<span data-overview-asof>${asOfBadge(data.as_of)}</span>
+    <a class="btn primary" href="#/screener">${ui.icon('filter', 14)}智能选股</a>`;
 
   root.innerHTML = `
-    <section class="view">
-      ${viewHead({
-        eyebrow: 'MARKET PULSE / US',
-        title: '市场总览',
-        sub: '指数、全市场热力、资金异动、板块轮动与宏观环境，一屏掌握美股当日脉搏。',
-        actions,
-      })}
-      ${warnings}
-
-      <div class="index-grid">${indexCards(data)}</div>
-
-      <div class="overview-grid">
-        <div class="col-stack">
-          <section class="panel">
-            <div class="panel-head">
-              <div class="panel-title">
-                市场热力图
-                <span class="sub">按市值加权 · 点击进入个股</span>
+    <section class="view pulse">
+      ${viewHead({ eyebrow: 'MARKET OVERVIEW', title: '市场总览', actions })}
+      <div data-warnings>${ui.warnBanner(data.warnings || [])}</div>
+      <div class="index-grid"></div>
+      <div class="section-holder">
+        <div class="section-tabs" data-sections role="group" aria-label="市场视图"></div>
+        <div data-section="map" data-label="热力与异动">
+          <div class="pulse-columns">
+            <section class="panel">
+              <div class="panel-head"><div class="panel-title">市值热力图
+                <span class="sub" data-heat-caption></span></div>
+                ${segments('市值排名范围', 'limit', [[50, '前 50'], [100, '前 100'], [180, '全部']], 100)}
               </div>
-              <div class="panel-actions">
-                <span class="badge">${fmtInt(universe.sample || 0)} 只样本</span>
+              <div class="panel-body tight"><div class="chart heat-area" data-heatmap></div></div>
+            </section>
+            <section class="panel">
+              <div class="panel-head"><div class="panel-title">异动榜<span class="sub">市值 ≥ 10 亿美元</span></div>
+                ${segments('异动类型', 'kind', [['gainers', '涨幅'], ['losers', '跌幅'], ['active', '成交额']], 'gainers')}
               </div>
-            </div>
-            <div class="panel-body tight">
-              ${
-                data.heatmap?.length
-                  ? '<div class="chart" data-heatmap style="height:460px"></div>'
-                  : ui.emptyState('暂无热力图数据', '全市场快照暂不可用，稍后刷新页面。')
-              }
-            </div>
-          </section>
-
-          <section class="panel">
-            <div class="panel-head">
-              <div class="panel-title">主要指数走势 <span class="sub">近 ${sparkLength || 60} 个交易日 · 归一化 = 100</span></div>
-            </div>
-            <div class="panel-body tight">
-              ${
-                sparkLength
-                  ? '<div class="chart" data-index-chart style="height:268px"></div>'
-                  : ui.emptyState('暂无指数走势', '指数分时与历史数据暂不可用。')
-              }
-            </div>
-          </section>
+              <div class="panel-body flush"><div class="mover-list" data-movers></div></div>
+            </section>
+          </div>
         </div>
-
-        <div class="col-stack col-side">
-          <section class="panel">
-            <div class="panel-head">
-              <div class="panel-title">异动榜 <span class="sub">市值 ≥ 10 亿美元</span></div>
-              <div class="tab-bar" data-movers-tabs>
-                <button type="button" class="active" data-kind="gainers">涨幅</button>
-                <button type="button" data-kind="losers">跌幅</button>
-                <button type="button" data-kind="active">成交额</button>
-              </div>
+        <div data-section="structure" data-label="宽度与行业">
+          <div class="pulse-columns">
+            <div class="col-stack">
+              <section class="panel">
+                <div class="panel-head"><div class="panel-title">主要指数走势 <span class="sub">近 ${sparkLength || 60} 个交易日 · 起点 100</span></div></div>
+                <div class="panel-body tight"><div class="chart" data-index-chart style="height:258px"></div></div>
+              </section>
+              <section class="panel">
+                <div class="panel-head"><div class="panel-title">宏观快照</div><a class="btn small ghost" href="#/macro">宏观研究</a></div>
+                <div class="panel-body" data-macro-snapshot></div>
+              </section>
             </div>
-            <div class="panel-body flush">
-              <div class="mover-list" data-movers>${moverRows(data.movers?.gainers, 'gainers')}</div>
+            <div class="col-stack">
+              <section class="panel">
+                <div class="panel-head"><div class="panel-title">市场宽度 <span class="sub">普通股涨跌分布</span></div></div>
+                <div class="panel-body" data-distribution></div>
+              </section>
+              <section class="panel overview-sectors">
+                <div class="panel-head"><div class="panel-title">板块表现 <span class="sub">SPDR 行业 ETF</span></div></div>
+                <div class="panel-body" data-sector-list></div>
+              </section>
             </div>
-          </section>
-
-          <section class="panel">
-            <div class="panel-head">
-              <div class="panel-title">市场宽度 <span class="sub">普通股涨跌分布</span></div>
-            </div>
-            <div class="panel-body">${breadthBlock(data)}</div>
-          </section>
-
-          <section class="panel">
-            <div class="panel-head">
-              <div class="panel-title">宏观快照 <span class="sub">公开宏观数据</span></div>
-              <div class="panel-actions"><a class="btn small ghost" href="#/macro">宏观雷达</a></div>
-            </div>
-            <div class="panel-body">${macroMini(data.macro)}</div>
-          </section>
+          </div>
+        </div>
+        <div data-section="news" data-label="财报与快讯">
+          <div class="pulse-columns">
+            <section class="panel">
+              <div class="panel-head"><div class="panel-title">市场快讯 <span class="sub">公开资讯</span></div></div>
+              <div class="panel-body" data-feed></div>
+            </section>
+            <section class="panel overview-earnings">
+              <div class="panel-head"><div class="panel-title">财报日历 <span class="sub">未来 7 天 · 按市值排序</span></div></div>
+              <div class="panel-body" data-earnings></div>
+            </section>
+          </div>
         </div>
       </div>
-
-      <div class="overview-lower-grid">
-        <section class="panel overview-sectors">
-          <div class="panel-head">
-            <div class="panel-title">板块表现 <span class="sub">SPDR 行业 ETF</span></div>
-            <div class="panel-actions"><a class="btn small ghost" href="#/screener">选股器</a></div>
-          </div>
-          <div class="panel-body">${sectorRows(data.sectors)}</div>
-        </section>
-
-        <section class="panel overview-earnings">
-          <div class="panel-head">
-            <div class="panel-title">财报日历 <span class="sub">未来 7 天 · 按市值排序</span></div>
-            <div class="panel-actions"><span class="badge">${fmtInt((data.earnings || []).length)} 条</span></div>
-          </div>
-          <div class="panel-body">${earningsRows(data.earnings)}</div>
-        </section>
-      </div>
-
-      <section class="panel section-gap">
-        <div class="panel-head">
-          <div class="panel-title">市场快讯 <span class="sub">公开资讯 · 持续更新</span></div>
-          <div class="panel-actions"><span class="badge">实时滚动</span></div>
-        </div>
-        <div class="panel-body">${newsList(data.news, { limit: 10 })}</div>
-      </section>
     </section>`;
 
   const heatmapEl = $('[data-heatmap]', root);
-  const paintHeatmap = (items) => {
-    if (!heatmapEl || !items?.length) return;
-    charts.treemap(heatmapEl, items, { onSelect: (symbol) => navigate(symbol) });
-  };
-  paintHeatmap(data.heatmap);
+  let active;
+  let limit = 100;
+  let kind = 'gainers';
 
-  let heatToken = 0;
-  function paintIndexQuotes(items) {
-    (items || []).forEach((item) => {
-      const card = root.querySelector(`[data-index-card="${item.symbol}"]`);
-      if (!card) return;
-      const change = Number(item.change_pct);
-      const price = card.querySelector('[data-index-price]');
-      if (price && isNum(item.price)) price.textContent = fmtNum(item.price, 2);
-      const delta = card.querySelector('[data-index-delta]');
-      if (delta && isNum(change)) {
-        delta.className = `index-delta ${tone(change)}`;
-        delta.innerHTML = `${fmtPct(change)} <span class="dim">${isNum(item.change) ? fmtNum(item.change, 2) : ''}</span>`;
-      }
-    });
+  function paintHeatmap() {
+    const items = (data.heatmap || []).filter((r) => isNum(r.market_cap) && isNum(r.change_pct))
+      .sort((a, b) => b.market_cap - a.market_cap).slice(0, limit);
+    $('[data-heat-caption]', root).textContent = `${items.length} 只 · 面积按市值加权 · 点击查看个股`;
+    charts.clear(heatmapEl);
+    if (!items.length) heatmapEl.innerHTML = ui.emptyState('暂无热力图数据', '缺少有效市值和涨跌幅。');
+    else charts.treemap(heatmapEl, items, { onSelect: (symbol) => navigate(symbol) });
   }
 
-  async function refreshHeatmap() {
-    if (!isActive() || document.hidden || !heatmapEl) return;
-    const token = ++heatToken;
+  function paintMovers() {
+    $('[data-movers]', root).innerHTML = moverRows(data.movers?.[kind], kind);
+  }
+
+  function paintIndices() {
+    $$('[data-spark]', root).forEach((el) => charts.clear(el));
+    $('.index-grid', root).innerHTML = indexCards(data);
+    $$('[data-spark]', root).forEach((el) => {
+      const values = data.sparklines?.[el.dataset.spark];
+      const index = data.indices.find((r) => r.symbol === el.dataset.spark);
+      if (values?.length > 2) charts.sparkline(el, values, index?.change_pct >= 0);
+    });
+    $('[data-overview-asof]', root).innerHTML = asOfBadge(data.as_of);
+    $('[data-warnings]', root).innerHTML = ui.warnBanner(data.warnings || []);
+  }
+
+  function paintSection(key) {
+    active = key;
+    if (key === 'map') {
+      paintHeatmap();
+      paintMovers();
+    } else if (key === 'structure') {
+      const trend = $('[data-index-chart]', root);
+      charts.clear(trend);
+      if (Object.keys(data.sparklines || {}).length) charts.normalizedIndexChart(trend, data.sparklines);
+      else trend.innerHTML = ui.emptyState('暂无指数走势');
+      charts.clear($('[data-breadth]', root));
+      $('[data-distribution]', root).innerHTML = breadthBlock(data);
+      const gauge = $('[data-breadth]', root);
+      if (gauge) charts.breadthGauge(gauge, data.breadth.up_ratio);
+      $('[data-sector-list]', root).innerHTML = sectorRows(data.sectors);
+      $('[data-macro-snapshot]', root).innerHTML = macroMini(data.macro);
+    } else {
+      $('[data-earnings]', root).innerHTML = earningsRows(data.earnings);
+      $('[data-feed]', root).innerHTML = newsList(data.news, { limit: 10 });
+    }
+  }
+  paintIndices();
+  bindSections(root, params.section, paintSection);
+  $$('[data-limit]', root).forEach((button) => {
+    button.onclick = () => { limit = Number(button.dataset.limit); pressed(button); paintHeatmap(); };
+  });
+  $$('[data-kind]', root).forEach((button) => {
+    button.onclick = () => { kind = button.dataset.kind; pressed(button); paintMovers(); };
+  });
+  const heatTimer = window.setInterval(async () => {
+    if (document.hidden || !isActive()) return;
     try {
-      const latest = await api.get('/api/market/overview', { signal, timeout: 60000 });
-      if (!isActive() || token !== heatToken || !latest.heatmap?.length) return;
-      paintHeatmap(latest.heatmap);
-      paintIndexQuotes(latest.indices);
-      if (latest.sparklines && Object.keys(latest.sparklines).length) {
-        const trend = $('[data-index-chart]', root);
-        if (trend) charts.normalizedIndexChart(trend, latest.sparklines);
-        $$('[data-spark]', root).forEach((el) => {
-          const values = latest.sparklines?.[el.dataset.spark];
-          const index = (latest.indices || []).find((item) => item.symbol === el.dataset.spark);
-          if (Array.isArray(values) && values.length > 2) {
-            charts.sparkline(el, values, Number(index?.change_pct) >= 0);
-          }
-        });
-      }
-      const asOf = $('[data-overview-asof]', root);
-      if (asOf) asOf.innerHTML = asOfBadge(latest.as_of);
+      const updated = await api.get('/api/market/overview', { signal, timeout: 45000 });
+      if (!isActive()) return;
+      data = updated;
+      paintIndices();
+      paintSection(active);
     } catch (error) {
-      if (error?.name !== 'AbortError') console.info('heatmap refresh skipped', error?.message || error);
+      if (error?.name !== 'AbortError') console.info('overview refresh skipped', error?.message);
     }
-  }
-  const heatTimer = window.setInterval(refreshHeatmap, 60 * 1000);
-  const trendEl = $('[data-index-chart]', root);
-  if (trendEl) charts.normalizedIndexChart(trendEl, data.sparklines);
+  }, 60000);
 
-  $$('[data-spark]', root).forEach((el) => {
-    const symbol = el.dataset.spark;
-    const index = (data.indices || []).find((item) => item.symbol === symbol);
-    const values = data.sparklines?.[symbol];
-    if (Array.isArray(values) && values.length > 2) {
-      charts.sparkline(el, values, Number(index?.change_pct) >= 0);
-    }
+  root.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') event.target.closest('[data-symbol]')?.click();
   });
-
-  const breadthEl = $('[data-breadth]', root);
-  if (breadthEl) charts.breadthGauge(breadthEl, data.breadth?.up_ratio);
-
-  $$('[data-movers-tabs] button', root).forEach((button) => {
-    button.addEventListener('click', () => {
-      $$('[data-movers-tabs] button', root).forEach((item) => item.classList.toggle('active', item === button));
-      const kind = button.dataset.kind;
-      const list = $('[data-movers]', root);
-      if (list) list.innerHTML = moverRows(data.movers?.[kind], kind);
-    });
-  });
-
   root.addEventListener('click', (event) => {
     const macro = event.target.closest('[data-macro]');
     if (macro) {

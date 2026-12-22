@@ -4,7 +4,11 @@ import asyncio
 import logging
 import sqlite3
 import time
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
+from queue import LifoQueue
+from threading import Lock
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -14,30 +18,45 @@ class BarStore:
     """SQLite WAL store for daily OHLCV bars.
 
     Point/range reads by (symbol, date) are the hot path, so SQLite is a better
-    fit than per-key JSON files: one connection, WAL, and indexed range scans.
+    fit than per-key JSON files: pooled readers, WAL, and indexed range scans.
     """
 
     def __init__(self, path: Path) -> None:
         self.path = path
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._ready = False
-        self._init_lock = asyncio.Lock()
+        self._init_lock = Lock()
         self._write_lock = asyncio.Lock()
+        # Each slot is exclusively leased by one worker, even across to_thread calls.
+        self._readers: LifoQueue[sqlite3.Connection | None] = LifoQueue(maxsize=4)
+        for _ in range(self._readers.maxsize):
+            self._readers.put(None)
 
-    def _connect(self, *, init: bool = False) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.path), timeout=20)
-        if init:
-            # journal_mode 持久化在数据库文件里，只在初始化连接时设置一次；
-            # 每次读取都执行会引入不必要的文件锁开销。
-            conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-        conn.execute("PRAGMA temp_store=MEMORY")
-        return conn
+    def _connect(self, *, init: bool = False, reader: bool = False) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.path), timeout=20, check_same_thread=not reader)
+        try:
+            if init:
+                conn.execute("PRAGMA journal_mode=WAL")
+            if reader:
+                conn.execute("PRAGMA query_only=ON")
+            else:
+                conn.execute("PRAGMA synchronous=NORMAL")
+            conn.execute("PRAGMA temp_store=MEMORY")
+            return conn
+        except sqlite3.Error:
+            conn.close()
+            raise
 
     def _ensure_sync(self) -> None:
         if self._ready:
             return
-        with self._connect(init=True) as conn:
+        with self._init_lock:
+            if not self._ready:
+                self._create_schema()
+                self._ready = True
+
+    def _create_schema(self) -> None:
+        with closing(self._connect(init=True)) as conn, conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS daily_bars (
@@ -81,20 +100,43 @@ class BarStore:
                 "CREATE INDEX IF NOT EXISTS idx_daily_bars_symbol_date "
                 "ON daily_bars (symbol, date)"
             )
-        self._ready = True
 
-    async def _ensure(self) -> None:
-        if self._ready:
-            return
-        async with self._init_lock:
-            if not self._ready:
-                await asyncio.to_thread(self._ensure_sync)
+    @contextmanager
+    def _reader(self) -> Iterator[sqlite3.Connection]:
+        self._ensure_sync()
+        conn = self._readers.get()
+        try:
+            if conn is None:
+                conn = self._connect(reader=True)
+            with conn:
+                yield conn
+        except sqlite3.Error:
+            if conn is not None:
+                conn.close()
+                conn = None
+            raise
+        finally:
+            self._readers.task_done()
+            self._readers.put(conn)
+
+    def close(self) -> None:
+        """Wait for outstanding leases, then release the WAL and database handles."""
+        with self._init_lock:
+            readers = [self._readers.get() for _ in range(self._readers.maxsize)]
+            try:
+                for conn in readers:
+                    if conn is not None:
+                        conn.close()
+            finally:
+                self._ready = False
+                for _ in readers:
+                    self._readers.task_done()
+                    self._readers.put(None)
 
     def _read_sync(
         self, symbol: str, limit: int | None, start: str | None
     ) -> list[dict[str, Any]]:
-        self._ensure_sync()
-        with self._connect() as conn:
+        with self._reader() as conn:
             if start:
                 rows = conn.execute(
                     "SELECT date,open,high,low,close,volume,adj_close FROM daily_bars "
@@ -114,9 +156,9 @@ class BarStore:
     def _snapshot_sync(
         self, symbol: str, limit: int | None
     ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-        """一次连接同时读取日线与元数据，避免每天线两次连接。"""
-        self._ensure_sync()
-        with self._connect() as conn:
+        """Read bars and metadata from a single WAL snapshot."""
+        with self._reader() as conn:
+            conn.execute("BEGIN")
             rows = conn.execute(
                 "SELECT date,open,high,low,close,volume,adj_close FROM daily_bars "
                 "WHERE symbol = ? ORDER BY date DESC LIMIT ?",
@@ -162,8 +204,7 @@ class BarStore:
             return []
 
     def _meta_sync(self, symbol: str) -> dict[str, Any] | None:
-        self._ensure_sync()
-        with self._connect() as conn:
+        with self._reader() as conn:
             row = conn.execute(
                 "SELECT source,first_date,last_date,bar_count,fetched_at,requested,basis "
                 "FROM bar_meta WHERE symbol = ?",
@@ -226,7 +267,7 @@ class BarStore:
         else:
             basis = "adjusted" if any(bar.get("a") is not None for bar in bars) else "raw"
         clean.sort(key=lambda row: row[1])
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             conn.executemany(
                 "INSERT INTO daily_bars "
                 "(symbol,date,open,high,low,close,volume,adj_close,source) "
@@ -263,7 +304,6 @@ class BarStore:
                     basis,
                 ),
             )
-            conn.commit()
         return {"source": source, "first_date": first_date, "last_date": last_date}
 
     async def write(

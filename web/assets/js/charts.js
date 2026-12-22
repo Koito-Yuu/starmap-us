@@ -1,5 +1,6 @@
 import {
   cssVar,
+  debounce,
   hexToRgba,
   fmtCompact,
   fmtNum,
@@ -22,11 +23,18 @@ const C = {
   get grid() { return color('--chart-grid', 'rgba(126, 160, 214, 0.075)'); },
 };
 
-const resizeObserver = new ResizeObserver((entries) => {
-  for (const entry of entries) {
-    const chart = registry.get(entry.target);
-    if (chart) chart.resize();
+// ResizeObserver also fires throughout a window drag. Keep container-only
+// changes, but let a pending full resize handle them in one pass.
+const resized = new Set();
+const resizeContainers = debounce(() => {
+  for (const el of resized) {
+    if (el.isConnected && el.clientWidth) registry.get(el)?.resize();
   }
+  resized.clear();
+}, 150);
+const resizeObserver = new ResizeObserver((entries) => {
+  for (const entry of entries) resized.add(entry.target);
+  resizeContainers();
 });
 
 function color(name, fallback) {
@@ -247,6 +255,8 @@ export function clear(el) {
 }
 
 export function disposeAll() {
+  resizeContainers.cancel();
+  resized.clear();
   for (const [el, chart] of registry.entries()) {
     resizeObserver.unobserve(el);
     try {
@@ -260,9 +270,11 @@ export function disposeAll() {
 }
 
 export function resizeAll() {
+  resizeContainers.cancel();
+  resized.clear();
   requestAnimationFrame(() => {
     for (const [el, chart] of registry.entries()) {
-      if (el.isConnected) chart.resize();
+      if (el.isConnected && el.clientWidth) chart.resize();
     }
   });
 }
@@ -1907,7 +1919,7 @@ export function macroLine(
         return `<div style="font-family:${FONT};font-size:12px;line-height:1.7"><div style="color:${C.mute}">${esc(point.d)}</div><div style="display:flex;justify-content:space-between;gap:20px"><span>${esc(name || '数值')}</span><span style="color:${lineColor}">${value}</span></div></div>`;
       },
     }),
-    grid: { left: 8, right: 14, top: referenceList.length ? 26 : 16, bottom: 6, containLabel: true },
+    grid: { left: 8, right: 26, top: referenceList.length ? 26 : 16, bottom: 6, containLabel: true },
     xAxis: categoryAxis(dates, {
       axisLabel: { color: C.mute, fontSize: 11.5, fontFamily: FONT, formatter, hideOverlap: true },
     }),
@@ -2653,5 +2665,57 @@ export function annualReturnsChart(el, rows = []) {
           }
         : { type: 'line', data: [] },
     ],
+  });
+}
+
+// One shared date axis. Each line receives its own return or level series.
+export function researchLines(el, dates, lines, percent = true) {
+  const label = (value) => percent ? fmtPct(value) : fmtNum(value, 2);
+  return create(el, {
+    animation: false,
+    grid: { left: 5, top: 15, right: 26, bottom: 4, containLabel: true },
+    tooltip: tooltip({
+      axisPointer: { type: 'line', lineStyle: { color: C.mute, type: 'dashed' } },
+      formatter(items) {
+        const rows = items.filter((p) => isNum(p.value)).sort((a, b) => b.value - a.value);
+        return `<strong>${esc(items[0]?.name)}</strong>` + rows.map((p) =>
+          `<div style="display:flex;align-items:center;gap:8px">${p.marker}${esc(p.seriesName)}
+          <b style="padding-left:14px;margin-left:auto">${label(p.value)}</b></div>`).join('');
+      },
+    }),
+    xAxis: categoryAxis(dates, {
+      axisLine: { onZero: false, lineStyle: { color: C.border } },
+      axisLabel: { formatter: (v) => v.slice(5), margin: 13, hideOverlap: true },
+    }),
+    yAxis: valueAxis({
+      splitNumber: 5, splitLine: { lineStyle: { color: C.grid } },
+      axisLabel: { color: C.mute, fontSize: 11, margin: 10, formatter: (v) => percent ? `${v}%` : v },
+    }),
+    series: lines.map(({ name, data, color: hex }, i) => ({
+      name, data, type: 'line', showSymbol: false, smooth: false,
+      lineStyle: { width: percent || !i ? 2 : 1.4, color: hex },
+      itemStyle: { color: hex }, emphasis: { focus: 'series' },
+      areaStyle: !percent && !i ? { color: areaGradient(hex, .27) } : undefined,
+      markPoint: percent ? {
+        silent: true, symbol: 'circle', symbolSize: 6, label: { show: false },
+        data: [{ coord: [dates.length - 1, data.at(-1)] }],
+      } : undefined,
+    })),
+  });
+}
+
+export function fiscalChart(el, rows) {
+  const colors = palette();
+  return create(el, {
+    color: [colors[0], colors[2], colors[3]],
+    grid: { left: 6, top: 45, right: 8, bottom: 4, containLabel: true },
+    legend: legend({ left: 0 }),
+    tooltip: tooltip({ valueFormatter: (v) => fmtNum(v, 1) + ' 亿美元' }),
+    xAxis: categoryAxis(rows.map((item) => item.date.slice(0, 7)), { boundaryGap: true }),
+    yAxis: valueAxis({ scale: false }),
+    series: [['ocf', '经营现金流'], ['capex', '资本开支'], ['fcf', '自由现金流']].map(([key, name]) => ({
+      name, type: 'bar', barMaxWidth: 23, itemStyle: { borderRadius: [3, 3, 0, 0] },
+      data: rows.map((r) => isNum(r[key]) ? (key === 'capex' ? Math.abs(r[key]) : r[key]) / 1e8 : null),
+    })),
   });
 }

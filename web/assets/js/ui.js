@@ -3,6 +3,12 @@ import { esc } from './utils.js';
 export { esc };
 
 const ICONS = {
+  radar: '<circle cx="12" cy="12" r="9"/><path d="m12 12 7-7M12 7a5 5 0 1 0 5 5"/><circle cx="12" cy="12" r="1"/>',
+  bank: '<path d="m2 9 10-6 10 6H2zm3 3v6m5-6v6m4-6v6m5-6v6M2 21h20"/>',
+  currency: '<path d="M3 7h17l-4-4m4 14H3l4 4M6 10l-3-3m14 7 3 3"/>',
+  gold: '<path d="M9 5h6l2 6H7zM4 13h6l1 6H2zm10 0h6l2 6h-9z"/>',
+  bitcoin: '<circle cx="12" cy="12" r="10"/><path d="M10 7v10m-2 0h6a2.5 2.5 0 1 0 0-5H9m0 0h4a2.5 2.5 0 1 0 0-5H8m3-2v2m2-2v2m-2 10v2m2-2v2"/>',
+  bars: '<path d="M4 19V9m5 10V4m5 15v-7m5 7V7"/>',
   search: '<circle cx="11" cy="11" r="6.4"/><path d="M16 16l4.5 4.5"/>',
   refresh: '<path d="M20 11a8 8 0 1 0-2.34 5.66M20 4v7h-7"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
@@ -43,10 +49,9 @@ const ICONS = {
 };
 
 export function icon(name, size = 16, className = '') {
-  const body = ICONS[name] || ICONS.info;
   const filled = name === 'starFilled';
   const actual = filled ? 'star' : name;
-  return `<svg class="icon ${className}" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" fill="${filled ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${ICONS[actual]}</svg>`;
+  return `<svg class="icon ${className}" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" fill="${filled ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${ICONS[actual] || ICONS.info}</svg>`;
 }
 
 export function starIcon(filled, size = 14) {
@@ -81,7 +86,7 @@ export function bindRetry(root, handler) {
 export function warnBanner(messages) {
   const list = (Array.isArray(messages) ? messages : [messages]).filter(Boolean);
   if (!list.length) return '';
-  return `<div class="warn-banner">${icon('alert', 13)}<span>${list.map(esc).join(' · ')}</div>`;
+  return `<div class="warn-banner">${icon('alert', 13)}<span>${list.map(esc).join(' · ')}</span></div>`;
 }
 
 export function loadingInline(label = '加载中') {

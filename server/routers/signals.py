@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 from fastapi import APIRouter
 
-from server.config import CACHE_DIR
+from server.config import CACHE_DIR, CREDIT_SERIES, MAG7
 from server.data import cboe, eastmoney, edgar, fred, hub, nasdaq, tencent, yahoo
 from server.data.cache import JsonCache
 from server.data.clock import live_ttl
@@ -62,7 +62,6 @@ SECTOR_RULES = (
 )
 
 DEFENSIVE_SECTORS = {"医疗保健", "必需消费", "公用事业"}
-MAG7 = ("AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA")
 FACTOR_ETFS = {
     "NOBL": "红利贵族",
     "MTUM": "动量",
@@ -73,7 +72,6 @@ FACTOR_ETFS = {
 MINER_ETFS = {"GDX": "黄金矿业", "GDXJ": "初级黄金矿业", "COPX": "铜矿股"}
 ENERGY_ETFS = {"XLE": "能源 XLE", "GDX": "黄金矿业 GDX", "COPX": "铜矿股 COPX", "XME": "金属矿业 XME"}
 GOLD_BASKET = {"GLD": "黄金 GLD", "TLT": "20 年美债 TLT", "GDX": "黄金矿业 GDX"}
-CREDIT_SERIES = {"ig": "BAMLC0A0CM", "hy": "BAMLH0A0HYM2"}
 CREDIT_MIN_SAMPLE = 60
 CREDIT_MAX_BASELINE_GAP_DAYS = 10
 

@@ -137,6 +137,29 @@ def _quote_from_meta(meta: dict[str, Any], symbol: str) -> dict[str, Any] | None
     }
 
 
+async def fund_meta(symbol: str) -> dict[str, Any]:
+    """A missing fund profile can only be replaced by an exact fund-type match."""
+    query = symbol.strip().upper()
+
+    async def factory() -> dict[str, Any]:
+        payload = await http.get_json(
+            f"{BASE}/v8/finance/chart/{urlquote(_query_symbol(query))}",
+            params={"range": "5d", "interval": "1d"}, headers=HEADERS, timeout=6, retries=0,
+        )
+        results = ((payload or {}).get("chart") or {}).get("result") or []
+        meta = (results[0].get("meta") or {}) if results else {}
+        kind = meta.get("instrumentType")
+        if (meta.get("symbol") != _query_symbol(query) or meta.get("currency") != "USD"
+                or kind not in {"ETF", "MUTUALFUND"}):
+            return {}
+        return {
+            "symbol": query, "name": meta.get("longName") or meta.get("shortName") or query,
+            "price_kind": "market_price" if kind == "ETF" else "nav", "source": "yahoo",
+        }
+
+    return await cache.get(f"fund-meta:v1:{query}", 12 * 3600, factory)
+
+
 async def index_quote(symbol: str) -> dict[str, Any] | None:
     """Yahoo 延迟指数报价；用于更新官方日收盘序列的最新点。"""
     query = symbol.strip()

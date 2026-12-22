@@ -162,22 +162,23 @@ export async function mount(root, params, ctx) {
             (preset) => `
             <button type="button" class="preset-card" data-preset="${esc(preset.id)}" title="${esc(preset.description || '')}">
               <span class="p-title">${esc(preset.title)}</span>
-              <span class="p-desc">${esc(preset.description || '')}</span>
             </button>`,
           )
           .join('')}
-        <button type="button" class="preset-card" data-preset=""><span class="p-title">全部标的</span><span class="p-desc">清空所有筛选条件</span></button>
+        <button type="button" class="preset-card" data-preset=""><span class="p-title">全部标的</span></button>
       </div>
 
+      <p class="preset-note" data-preset-note aria-live="polite" hidden></p>
       <section class="panel screener-filter-panel">
         <div class="panel-head">
-          <div class="panel-title">筛选条件 <span class="sub">条件实时生效</span></div>
+          <button type="button" class="filter-toggle" data-filters-toggle aria-controls="filter-options" aria-expanded="true">
+            ${ui.icon('sliders')}筛选条件 ${ui.icon('chevronDown', 14)}</button>
           <div class="panel-actions">
             <button type="button" class="btn small ghost" data-watch-only>${ui.icon('star', 13)}仅看自选</button>
             <button type="button" class="btn small ghost" data-reset>${ui.icon('refresh', 13)}重置</button>
           </div>
         </div>
-        <div class="panel-body">
+        <div class="panel-body" id="filter-options">
           <div class="filter-grid">
             <div class="field">
               <label>关键词</label>
@@ -264,6 +265,18 @@ export async function mount(root, params, ctx) {
       </section>
     </section>`;
 
+  const filtersButton = $('[data-filters-toggle]', root);
+  const filterOptions = $('#filter-options', root);
+  function toggleFilters(open) {
+    filterOptions.hidden = !open;
+    filtersButton.setAttribute('aria-expanded', String(open));
+  }
+  filtersButton.onclick = () => toggleFilters(filterOptions.hidden);
+  toggleFilters(!matchMedia('(max-width: 760px)').matches);
+  for (const input of $$('[data-filter]', root)) {
+    input.id = 'screen-' + input.dataset.filter;
+    input.closest('.field').querySelector('label').htmlFor = input.id;
+  }
   const tbody = $('[data-tbody]', root);
   const pager = $('[data-pager]', root);
   const countEl = $('[data-count]', root);
@@ -317,6 +330,19 @@ export async function mount(root, params, ctx) {
   }
 
   function renderTable() {
+    const watchButton = $('[data-watch-only]', root);
+    watchButton.classList.toggle('primary', state.filters.watchOnly);
+    watchButton.classList.toggle('ghost', !state.filters.watchOnly);
+    watchButton.setAttribute('aria-pressed', String(state.filters.watchOnly));
+    const note = $('[data-preset-note]', root);
+    note.textContent = presets.find((preset) => preset.id === state.preset)?.description || '';
+    note.hidden = !note.textContent;
+    const unfiltered = Object.keys(DEFAULT_FILTERS).every((key) => state.filters[key] === DEFAULT_FILTERS[key]);
+    $$('[data-preset]', root).forEach((card) => {
+      const selected = card.dataset.preset ? card.dataset.preset === state.preset : unfiltered;
+      card.classList.toggle('active', selected);
+      card.setAttribute('aria-pressed', String(selected));
+    });
     const rows = filtered();
     const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
     state.page = Math.min(state.page, pages);
@@ -362,7 +388,6 @@ export async function mount(root, params, ctx) {
     state.filters.keyword = $('[data-filter="keyword"]', root).value;
     state.page = 1;
     state.preset = '';
-    $$('[data-preset]', root).forEach((card) => card.classList.remove('active'));
     renderTable();
   }, 160);
 
@@ -373,19 +398,15 @@ export async function mount(root, params, ctx) {
       state.filters[key] = input.value;
       state.page = 1;
       state.preset = '';
-      $$('[data-preset]', root).forEach((card) => card.classList.remove('active'));
       renderTable();
     };
     input.addEventListener(input.tagName === 'SELECT' ? 'change' : 'input', handler);
   });
 
-  $('[data-watch-only]', root).addEventListener('click', (event) => {
+  $('[data-watch-only]', root).addEventListener('click', () => {
     state.filters.watchOnly = !state.filters.watchOnly;
     state.page = 1;
     state.preset = '';
-    $$('[data-preset]', root).forEach((card) => card.classList.remove('active'));
-    event.currentTarget.classList.toggle('primary', state.filters.watchOnly);
-    event.currentTarget.classList.toggle('ghost', !state.filters.watchOnly);
     renderTable();
   });
 
@@ -396,10 +417,6 @@ export async function mount(root, params, ctx) {
     $$('[data-filter]', root).forEach((input) => {
       input.value = '';
     });
-    const watchButton = $('[data-watch-only]', root);
-    watchButton.classList.remove('primary');
-    watchButton.classList.add('ghost');
-    $$('[data-preset]', root).forEach((card) => card.classList.remove('active'));
     renderTable();
   }
 
@@ -433,7 +450,6 @@ export async function mount(root, params, ctx) {
       });
       state.page = 1;
       state.preset = preset.id;
-      $$('[data-preset]', root).forEach((item) => item.classList.toggle('active', item === card));
       renderTable();
     });
   });
@@ -463,7 +479,7 @@ export async function mount(root, params, ctx) {
     ui.toast(`已导出 ${rows.length} 只标的`, 'success', 2200);
   });
 
-  $('[data-refresh]', root).addEventListener('click', () => ctx.reload());
+  $('[data-refresh]', root).addEventListener('click', () => { api.clearCache(); ctx.reload(); });
 
   root.addEventListener('click', (event) => {
     const watchButton = event.target.closest('[data-watch]');
