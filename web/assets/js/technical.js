@@ -128,6 +128,7 @@ export const STUDY_PARAMS = {
   cmf: [{ key: 'cmf_period', label: '累计周期' }],
   obv: [],
   atr: [{ key: 'atr_period', label: 'ATR 周期' }],
+  rs: [],
   squeeze: [
     { key: 'squeeze_bb_period', label: 'BB 周期' },
     { key: 'squeeze_bb_mult', label: 'BB 倍数' },
@@ -205,6 +206,7 @@ export function studySummary(key, params) {
   if (key === 'cmf') return `${params.cmf_period} 根`;
   if (key === 'obv') return '累计成交量';
   if (key === 'atr') return `${params.atr_period} 根 · %`;
+  if (key === 'rs') return 'vs SPY · Mansfield';
   if (key === 'squeeze') return `BB${params.squeeze_bb_period} · KC${params.squeeze_kc_period}`;
   return '';
 }

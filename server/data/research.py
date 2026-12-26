@@ -38,10 +38,16 @@ def _risk(values: list[float]) -> Point:
     for value in values:
         peak = max(peak, value)
         drawdown = min(drawdown, value / peak - 1)
+    total_ret = values[-1] / values[0] - 1
+    vol = stdev(_returns(values)) * sqrt(252)
+    periods = max(1, len(values) - 1)
+    ann_ret = ((1 + total_ret) ** (252 / periods) - 1) * 100 if total_ret > -1 else None
     return {
-        "return": round((values[-1] / values[0] - 1) * 100, 4),
-        "volatility": round(stdev(_returns(values)) * sqrt(252), 4),
+        "return": round(total_ret * 100, 4),
+        "volatility": round(vol, 4),
         "drawdown": round(drawdown * 100, 4),
+        "return_vol_ratio": round(ann_ret / vol, 2) if ann_ret is not None and vol > 1e-6 else None,
+        "calmar": round(ann_ret / abs(drawdown * 100), 2) if ann_ret is not None and drawdown < -1e-6 else None,
     }
 
 
@@ -88,14 +94,14 @@ def markets(data: Series, stale: set[str], today: date) -> Point:
     }
 
 
-def liquidity_bridge(data: Series, net: list[Point]) -> list[Point]:
-    """Signed contributions to the four-observation change on common Wednesdays."""
-    if len(net) < 5:
+def liquidity_bridge(data: Series, net: list[Point], back: int = 4) -> list[Point]:
+    """Signed contributions to the N-observation change on common Wednesdays."""
+    if back < 1 or len(net) <= back:
         return []
     result = []
     for key, weight in (("WALCL", .001), ("WDTGAL", -.001), ("RRPONTSYD", -1)):
         m = {p["d"]: p["v"] for p in data[key]}
-        before, after = m[net[-5]["d"]], m[net[-1]["d"]]
+        before, after = m[net[-1 - back]["d"]], m[net[-1]["d"]]
         result.append({
             "id": key, "value": round(after * abs(weight), 3),
             "contribution": round((after - before) * weight, 3),
@@ -116,6 +122,7 @@ def dollar_model(data: Series, stale: set[str], today: date) -> Point:
     y = np.array(_returns(x["DTWEXBGS"]))
     design = np.column_stack((np.ones(len(y)), np.diff(x["DFII10"]) * 100,
                               _returns(x["VIX"]), _returns(x["CPER"])))
+    names = ("constant", *factors)
     for w in (60, 120):
         if len(y) <= w:
             continue
@@ -127,13 +134,30 @@ def dollar_model(data: Series, stale: set[str], today: date) -> Point:
             continue
         sse = float(np.sum((target - train @ beta) ** 2))
         sigma = sqrt(sse / (w - rank))
+        r2 = 1 - sse / sst
+        adj_r2 = 1 - (1 - r2) * (w - 1) / (w - rank)
         components = design[-1] * beta
         residual = float(y[-1] - components.sum())
+        xtx_inv = np.linalg.pinv(train.T @ train)
+        diag = np.diag(xtx_inv)
+        leverage = float(design[-1] @ xtx_inv @ design[-1])
+        t_stats = {
+            k: round(float(b) / (sigma * sqrt(float(d))), 2)
+            if sigma > 1e-9 and d > 0 else None
+            for k, b, d in zip(names, beta, diag)
+        }
+        pred_se = sigma * sqrt(1.0 + max(0.0, leverage)) if sigma > 1e-9 else None
         result["windows"][str(w)] = {
             "start": dates[-w - 2], "train_end": dates[-2],
             "actual": round(float(y[-1]), 6), "residual": round(residual, 6),
             "residual_scale": round(residual / sigma, 3) if sigma > 1e-9 else None,
-            "r2": round(1 - sse / sst, 4),
-            "contributions": {k: round(float(v), 6) for k, v in zip(("constant", *factors), components)},
+            "studentized_residual": round(residual / pred_se, 3) if pred_se and pred_se > 1e-9 else None,
+            "leverage": round(max(0.0, leverage), 4),
+            "sigma": round(sigma, 6),
+            "r2": round(r2, 4),
+            "adj_r2": round(adj_r2, 4),
+            "betas": {k: round(float(b), 6) for k, b in zip(names, beta)},
+            "t_stats": t_stats,
+            "contributions": {k: round(float(v), 6) for k, v in zip(names, components)},
         }
     return result

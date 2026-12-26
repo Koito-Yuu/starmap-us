@@ -278,11 +278,13 @@ class BarStore:
                 "adj_close=excluded.adj_close, source=excluded.source",
                 clean,
             )
-            first_date = clean[0][1]
-            last_date = clean[-1][1]
-            stored = conn.execute(
-                "SELECT COUNT(*) FROM daily_bars WHERE symbol = ?", (symbol,)
-            ).fetchone()[0]
+            agg = conn.execute(
+                "SELECT MIN(date), MAX(date), COUNT(*) FROM daily_bars WHERE symbol = ?",
+                (symbol,),
+            ).fetchone()
+            first_date = agg[0] or clean[0][1]
+            last_date = agg[1] or clean[-1][1]
+            stored = agg[2] or len(clean)
             conn.execute(
                 "INSERT INTO bar_meta "
                 "(symbol,source,first_date,last_date,bar_count,fetched_at,requested,basis) "

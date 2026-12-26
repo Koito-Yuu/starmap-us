@@ -183,14 +183,27 @@ def _credit_payload(
     ig_map = {point["d"]: point["v"] for point in ig}
     hy_map = {point["d"]: point["v"] for point in hy}
     dates = sorted(set(ig_map) | set(hy_map))
+    common_dates = sorted(set(ig_map) & set(hy_map))
+    hy_ig_points = [
+        {"d": day, "v": round(hy_map[day] - ig_map[day], 2)}
+        for day in common_dates
+    ]
+    hy_ig_ratio = (
+        round(hy_map[common_dates[-1]] / ig_map[common_dates[-1]], 2)
+        if common_dates and ig_map[common_dates[-1]] > 0
+        else None
+    )
     return {
         "unit": "bp",
         "ig": _credit_summary(ig),
         "hy": _credit_summary(hy),
+        "hy_ig": _credit_summary(hy_ig_points),
+        "hy_ig_ratio": hy_ig_ratio,
         "series": [
             {"d": day, "ig": ig_map.get(day), "hy": hy_map.get(day)}
             for day in dates
         ],
+        "hy_ig_series": hy_ig_points,
         "hy_change_30d_series": _calendar_day_change_series(hy, 30),
         "sample": {
             "start": dates[0] if dates else None,
@@ -205,7 +218,7 @@ def _credit_payload(
         },
         "note": (
             f"IG 与 HY 分别为 FRED {CREDIT_SERIES['ig']}、{CREDIT_SERIES['hy']}，"
-            f"原值乘 100 转为 bp。分位使用各自完整可用样本的弱小于等于占比，"
+            f"原值乘 100 转为 bp。HY−IG 信用分层与比率按共同交易日计算；分位使用各自完整可用样本的弱小于等于占比，"
             f"少于 {CREDIT_MIN_SAMPLE} 个观测时不返回；30/90 日变化按自然日回溯，"
             f"采用目标日或之前最近且间隔不超过 {CREDIT_MAX_BASELINE_GAP_DAYS} 天的观测。"
             "series 为两条序列按日期外连接的结果。"
@@ -368,8 +381,8 @@ def _breadth_trend(
     maps = {symbol: closes for symbol, closes in maps.items() if closes}
     if len(maps) < 6:
         return {"dates": [], "series": [], "sample": len(maps)}
-    calendar = max(maps.values(), key=len)
-    dates = sorted(calendar)
+    dates = sorted({day for closes in maps.values() for day in closes})
+    min_quorum = max(6, int(round(len(maps) * 0.6)))
 
     short_ma: dict[str, dict[str, float]] = {}
     long_ma: dict[str, dict[str, float]] = {}
@@ -429,12 +442,12 @@ def _breadth_trend(
                 adv_count += 1
                 if price > previous:
                     advancers += 1
-        if not short_count:
+        if short_count < min_quorum:
             continue
         sample_dates.append(day)
         above_short.append(round(short_hits / short_count * 100, 1))
-        above_long.append(round(long_hits / long_count * 100, 1) if long_count else None)
-        advancing.append(round(advancers / adv_count * 100, 1) if adv_count else None)
+        above_long.append(round(long_hits / long_count * 100, 1) if long_count >= min_quorum else None)
+        advancing.append(round(advancers / adv_count * 100, 1) if adv_count >= min_quorum else None)
         short_samples.append(short_count)
         long_samples.append(long_count)
         advancing_samples.append(adv_count)
@@ -490,16 +503,19 @@ def _correlation_series(
     returns = matrix[:, 1:] / matrix[:, :-1] - 1
     returns = np.nan_to_num(returns, nan=0.0)
     sample = len(maps)
-    pair_count = sample * (sample - 1) / 2
+    upper_idx = np.triu_indices(sample, k=1)
     values = []
     for end in range(window, returns.shape[1] + 1):
         block = returns[:, end - window : end]
         if block.shape[1] < window:
             continue
-        corr = np.corrcoef(block)
-        corr = np.nan_to_num(corr, nan=0.0)
-        average = (corr.sum() - sample) / pair_count if pair_count else 0.0
-        values.append(round(float(average), 4))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            corr = np.corrcoef(block)
+        off_diag = corr[upper_idx]
+        valid = off_diag[np.isfinite(off_diag)]
+        if valid.size == 0:
+            continue
+        values.append(round(float(valid.mean()), 4))
     if not values:
         return {"available": False, "sample": sample, "series": []}
     data = [
@@ -591,6 +607,18 @@ async def _build() -> dict[str, Any]:
         for item in liquid
         if item.get("chg_60d") is not None and math.isfinite(float(item["chg_60d"]))
     ]
+    new_highs = sum(
+        1
+        for item in liquid
+        if item.get("week52_high")
+        and item["price"] >= float(item["week52_high"]) * 0.995
+    )
+    new_lows = sum(
+        1
+        for item in liquid
+        if item.get("week52_low")
+        and item["price"] <= float(item["week52_low"]) * 1.005
+    )
     breadth = {
         "sample": len(liquid),
         "change_sample": len(changes),
@@ -601,34 +629,30 @@ async def _build() -> dict[str, Any]:
         "decliners": decliners,
         "unchanged": flat,
         "up_ratio": round(advancers / len(changes) * 100, 1) if changes else None,
+        "ad_ratio": round(advancers / decliners, 2) if decliners > 0 else None,
         "median_change": _median(changes),
         "median_chg_60d": _median(chg60),
         "within_5pct_high": _share([1.0 if value <= 5 else 0.0 for value in off_high]),
         "within_10pct_low": _share([1.0 if value <= 10 else 0.0 for value in off_low]),
         "rebound_over_30": _share([1.0 if value >= 30 else 0.0 for value in off_low]),
-        "new_highs": sum(
-            1
-            for item in liquid
-            if item.get("week52_high")
-            and item["price"] >= float(item["week52_high"]) * 0.995
-        ),
-        "new_lows": sum(
-            1
-            for item in liquid
-            if item.get("week52_low")
-            and item["price"] <= float(item["week52_low"]) * 1.005
-        ),
+        "new_highs": new_highs,
+        "new_lows": new_lows,
+        "nh_nl_diff": new_highs - new_lows,
+        "nh_nl_pct": round(new_highs / (new_highs + new_lows) * 100, 1) if (new_highs + new_lows) > 0 else None,
     }
 
-    # 头部集中度与科技/防御权重。
+    # 头部集中度与科技/防御权重（含赫芬达尔指数 HHI 与等效持股数 Effective N）。
     top = sorted(stocks, key=lambda item: item["market_cap"], reverse=True)[:10]
     top_weight = sum(item["_weight"] for item in top)
+    hhi_sum = sum(item["_weight"] ** 2 for item in stocks)
     tech_weight = sum(item["_weight"] for item in stocks if item["_sector"] == "信息技术")
     defensive_weight = sum(
         item["_weight"] for item in stocks if item["_sector"] in DEFENSIVE_SECTORS
     )
     concentration = {
         "top10_weight": round(top_weight * 100, 1),
+        "hhi": round(hhi_sum * 10000, 1) if stocks else None,
+        "effective_n": round(1 / hhi_sum, 1) if hhi_sum > 0 else None,
         "top10": [
             {
                 "symbol": item["symbol"],
@@ -766,12 +790,12 @@ async def _build() -> dict[str, Any]:
         tencent.batch_quotes(list(FACTOR_ETFS)),
         tencent.batch_quotes(list(MINER_ETFS)),
         _cboe_points("VIX", 260),
-        _fred_points("DCOILBRENTEU", 2),
+        _fred_points("DCOILBRENTEU", 3),
         _fred_points("DFII10", 2),
-        _fred_points("DCOILWTICO", 2),
+        _fred_points("DCOILWTICO", 3),
         _fred_points(CREDIT_SERIES["ig"], 3),
         _fred_points(CREDIT_SERIES["hy"], 3),
-        *(_historical(symbol, 330) for symbol in history_symbols),
+        *(_historical(symbol, 520) for symbol in history_symbols),
     )
     (
         factor_quotes,
@@ -827,10 +851,12 @@ async def _build() -> dict[str, Any]:
     style_relative = _raw_payload(FACTOR_ETFS, histories, calendar_symbol="SPY")
     energy_relative = _raw_payload(ENERGY_ETFS, histories, calendar_symbol="XLE")
     gold_relative = _raw_payload(GOLD_BASKET, histories, calendar_symbol="GLD")
-    ratio_points = _ratio_from_bars(histories["SPY"], histories["IWM"], 60)
-    gold_tlt_points = _ratio_from_bars(histories["GLD"], histories["TLT"], 250)
-    gold_miners_ratio = _ratio_from_bars(histories["GDX"], histories["GLD"], 250)
-    copper_miners_ratio = _ratio_from_bars(histories["COPX"], histories["CPER"], 250)
+    ratio_points = _ratio_from_bars(histories["SPY"], histories["IWM"], 260)
+    spy_rsp_ratio = _ratio_from_bars(histories["SPY"], histories["RSP"], 260)
+    gold_tlt_points = _ratio_from_bars(histories["GLD"], histories["TLT"], 320)
+    gold_miners_ratio = _ratio_from_bars(histories["GDX"], histories["GLD"], 260)
+    copper_miners_ratio = _ratio_from_bars(histories["COPX"], histories["CPER"], 260)
+    gold_copper_ratio = _ratio_from_bars(histories["GLD"], histories["CPER"], 260)
 
     def _change_60d(symbol: str) -> float | None:
         closes = [float(bar["c"]) for bar in histories.get(symbol, []) if bar.get("c")]
@@ -868,10 +894,13 @@ async def _build() -> dict[str, Any]:
         for item in liquid
         if item.get("chg_60d") is not None and math.isfinite(float(item["chg_60d"]))
     ]
+    p25_60d = round(statistics.quantiles(dispersion_values, n=4)[0], 2) if len(dispersion_values) > 3 else None
+    p75_60d = round(statistics.quantiles(dispersion_values, n=4)[2], 2) if len(dispersion_values) > 3 else None
     dispersion = {
-        "std_60d": round(statistics.pstdev(dispersion_values), 2) if len(dispersion_values) > 1 else None,
-        "p25_60d": round(statistics.quantiles(dispersion_values, n=4)[0], 2) if len(dispersion_values) > 3 else None,
-        "p75_60d": round(statistics.quantiles(dispersion_values, n=4)[2], 2) if len(dispersion_values) > 3 else None,
+        "std_60d": round(statistics.stdev(dispersion_values), 2) if len(dispersion_values) > 1 else None,
+        "p25_60d": p25_60d,
+        "p75_60d": p75_60d,
+        "iqr_60d": round(p75_60d - p25_60d, 2) if p25_60d is not None and p75_60d is not None else None,
         "sample": len(dispersion_values),
     }
     volatility = {
@@ -929,7 +958,7 @@ async def _build() -> dict[str, Any]:
                 {"d": point["d"], "v": float(point["v"])}
                 for point in brent_points
                 if point.get("v") is not None
-            ][-250:],
+            ][-465:],
         },
         "gold": {
             "value": gld_latest,
@@ -939,7 +968,7 @@ async def _build() -> dict[str, Any]:
                 {"d": str(bar["t"])[:10], "v": float(bar["c"])}
                 for bar in histories["GLD"]
                 if bar.get("c")
-            ][-250:],
+            ][-465:],
         },
         "wti": {
             "value": wti_latest["v"] if wti_latest else None,
@@ -949,7 +978,7 @@ async def _build() -> dict[str, Any]:
                 {"d": point["d"], "v": float(point["v"])}
                 for point in wti_points
                 if point.get("v") is not None
-            ][-250:],
+            ][-465:],
         },
         "brent_wti": {
             "value": brent_wti_series[-1]["v"] if brent_wti_series else None,
@@ -971,12 +1000,29 @@ async def _build() -> dict[str, Any]:
             "value": copper_miners_ratio[-1]["v"] if copper_miners_ratio else None,
             "series": copper_miners_ratio,
         },
+        "gold_copper_ratio": {
+            "symbol": "GLD / CPER",
+            "value": gold_copper_ratio[-1]["v"] if gold_copper_ratio else None,
+            "series": gold_copper_ratio,
+        },
         "miners": miner_rows,
-        "note": "Brent 为 FRED 现货价；黄金与铜分别使用 GLD、CPER ETF 作为代理，COPX/CPER 为共同交易日收盘价之比。",
+        "note": "Brent 为 FRED 现货价；黄金与铜分别使用 GLD、CPER ETF 作为代理，COPX/CPER 与 GLD/CPER 均为共同交易日收盘价之比。",
     }
 
     # 黄金专题：金价、金/债比价、实际利率与矿业股。
     real_latest = real_yield_points[-1] if real_yield_points else None
+    earnings_yield = round(100 / cap_weighted_pe, 2) if cap_weighted_pe and cap_weighted_pe > 0 else None
+    valuation["earnings_yield"] = earnings_yield
+    valuation["real_yield_10y"] = real_latest["v"] if real_latest else None
+    valuation["ey_minus_real10"] = (
+        round(earnings_yield - real_latest["v"], 2)
+        if earnings_yield is not None and real_latest is not None
+        else None
+    )
+    valuation["note"] = (
+        "市值加权 PE 仅使用 0 < PE < 200 且市值不低于 1 亿美元的有效正盈利样本；"
+        "盈利收益率 E/P = 100/市值加权PE，其减 10Y TIPS 实际收益率（DFII10）仅为事后正盈利代理利差，并非前瞻 ERP。"
+    )
     real_change_1m = (
         round(real_latest["v"] - real_yield_points[-22]["v"], 2)
         if real_latest and len(real_yield_points) > 21
@@ -1042,7 +1088,8 @@ async def _build() -> dict[str, Any]:
             "factors": factor_rows,
             "relative": style_relative,
             "spy_iwm_ratio": ratio_points,
-            "note": "风格因子相对表现以所选区间首个交易日为 0%；SPY/IWM 比值为两者收盘价之比。",
+            "spy_rsp_ratio": spy_rsp_ratio,
+            "note": "风格因子相对表现以所选区间首个交易日为 0%；SPY/IWM 与 SPY/RSP 为共同交易日收盘价之比。",
         },
         "energy": {
             "relative": energy_relative,
@@ -1060,7 +1107,7 @@ async def _build() -> dict[str, Any]:
 @router.get("/overview")
 async def overview() -> dict[str, Any]:
     return await cache.get_swr(
-        "signals:overview:v7",
+        "signals:overview:v9",
         live_ttl(60, 900),
         _build,
         persist=True,
@@ -1119,7 +1166,7 @@ async def _breadth_build() -> dict[str, Any]:
 @router.get("/breadth")
 async def breadth() -> dict[str, Any]:
     return await cache.get_swr(
-        "signals:breadth:v2",
+        "signals:breadth:v3",
         live_ttl(180, 6 * 3600),
         _breadth_build,
         persist=True,
@@ -1149,7 +1196,7 @@ async def _correlation_build() -> dict[str, Any]:
 @router.get("/correlation")
 async def correlation() -> dict[str, Any]:
     return await cache.get_swr(
-        "signals:correlation:v3",
+        "signals:correlation:v4",
         live_ttl(300, 6 * 3600),
         _correlation_build,
         persist=True,

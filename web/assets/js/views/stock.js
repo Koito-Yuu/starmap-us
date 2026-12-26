@@ -21,6 +21,7 @@ import {
 } from '../utils.js';
 import { bindSections, statCard, viewHead } from './common.js';
 import { renderMdaReport } from './mda-report.js';
+import { renderPositioning, renderStockResearch } from './stock-research.js';
 import {
   CHANNEL_PARAMS,
   DEFAULT_INDICATOR_PARAMS,
@@ -122,6 +123,12 @@ const STUDIES = {
     formula: (p) => `TR = max(H−L, |H−前收|, |L−前收|)；ATR% = Wilder ATR${p.atr_period} / C × 100`,
     text: '用于跨价格级别比较波动与估算风险距离，不代表涨跌方向；副图展示百分比而非美元。',
   },
+  rs: {
+    name: '相对强弱 RS (vs SPY)',
+    summary: (p) => studySummary('rs', p),
+    formula: () => 'RS = (个股收盘 / SPY 收盘) × 100；Mansfield RS = (RS / SMA50(RS) − 1) × 100%',
+    text: 'Stan Weinstein 相对强弱框架：0 轴上方代表相对标普 500 处于强势扩张，0 轴下方代表相对跑输，用于识别主升领涨结构。',
+  },
   squeeze: {
     name: '波动收缩动量',
     summary: (p) => studySummary('squeeze', p),
@@ -132,6 +139,7 @@ const STUDIES = {
 const TECH_PRESETS = {
   basic: { name: '经典', ma: true, macd: true, rsi: false, channel: 'bb', trend: 'none', study: 'none' },
   trend: { name: '趋势跟踪', ma: false, macd: false, rsi: false, channel: 'adaptive', trend: 'supertrend', study: 'adx' },
+  rs: { name: '相对强弱', ma: true, macd: false, rsi: false, channel: 'none', trend: 'none', study: 'rs' },
   breakout: { name: '区间突破', ma: false, macd: false, rsi: true, channel: 'donchian', trend: 'none', study: 'adx' },
   squeeze: { name: '波动收缩', ma: false, macd: false, rsi: false, channel: 'bb', trend: 'none', study: 'squeeze' },
   flow: { name: '量价确认', ma: false, macd: false, rsi: false, channel: 'vwap', trend: 'kama', study: 'cmf' },
@@ -145,7 +153,7 @@ function technicalGuide(params) {
     <div class="technical-guide-body">
       <p>周期按实际 K 线根数计。指标只使用当前及以前的数据，预热不足留空；未收盘 K 线会随行情变化。</p>
       ${group('主图通道', CHANNELS)}${group('趋势叠加', TRENDS)}${group('高级副图', STUDIES)}
-      <p>MA 为简单均线；RSI 使用 Wilder 平滑，完全横盘取 50；MACD 柱线为 2 ×（DIF − DEA）。递推指标会受载入历史长度影响。主图“价位”标记最近 180 根 K 线的局部摆动高低点；主图“黄金分割”以最近 180 根 K 线的最高价与最低价为锚，按 23.6% / 38.2% / 50% / 61.8% / 78.6% 绘制回撤线，仅作结构参考，不是交易信号。</p>
+      <p>均线支持简单均线（SMA）与指数均线（EMA）一键切换；RSI 使用 Wilder 平滑，完全横盘取 50；MACD 柱线为 2 ×（DIF − DEA）；量比 RVOL = 当日成交量 / 20 日均量。递推指标会受载入历史长度影响。主图“价位”标记最近 180 根 K 线的局部摆动高低点；主图“黄金分割”以最近 180 根 K 线的最高价与最低价为锚，按 23.6% / 38.2% / 50% / 61.8% / 78.6% 绘制回撤线，仅作结构参考，不是交易信号。</p>
       <div class="technical-references"><span>方法参考</span>
         <a href="https://ta-lib.org/" target="_blank" rel="noopener noreferrer">TA-Lib</a>
         <a href="https://technical-analysis-library-in-python.readthedocs.io/en/latest/ta.html" target="_blank" rel="noopener noreferrer">ta</a>
@@ -475,14 +483,14 @@ function renderSecTiles(ratios, rows) {
     secTile('毛利率', pct(latest.gross_margin)),
     secTile('营业利润率', pct(latest.operating_margin)),
     secTile('净利率', pct(latest.net_margin)),
-    secTile('FCF 利润率', pct(latest.fcf_margin)),
+    secTile('FCF 利润率', pct(latest.fcf_margin), latest.fcf_ex_sbc_margin !== null && latest.fcf_ex_sbc_margin !== undefined ? `剔除 SBC ${pct(latest.fcf_ex_sbc_margin)}` : '自由现金流 / 营收'),
     secTile('ROE', pct(latest.roe), '平均权益口径'),
-    secTile('ROIC', pct(latest.roic), 'NOPAT / 投入资本'),
+    secTile('ROIC', pct(latest.roic), 'NOPAT / 经营投入资本'),
     secTile('现金转换周期', days(latest.ccc), `应收 ${num(latest.dso, 0)} · 存货 ${num(latest.dio, 0)} · 应付 ${num(latest.dpo, 0)}`),
     secTile('应计比率', latest.accrual_ratio !== null && latest.accrual_ratio !== undefined ? `${Number(latest.accrual_ratio).toFixed(1)}%` : '—', '越低越好'),
     secTile('流动比率', num(latest.current_ratio)),
-    secTile('杠杆率', pct(latest.debt_to_assets), latestRow.date ? `截至 ${latestRow.date}` : '负债 / 总资产'),
-    secTile('有效税率', pct(latest.effective_tax_rate), '税前利润口径'),
+    secTile('杠杆率', pct(latest.debt_to_assets), latestRow.date ? `有息债 / 总资产 · ${latestRow.date}` : '有息债 / 总资产'),
+    secTile('SBC / 营收', pct(latest.sbc_to_revenue), latest.effective_tax_rate !== null && latest.effective_tax_rate !== undefined ? `有效税率 ${pct(latest.effective_tax_rate)}` : '股权激励稀释'),
     secTile('Rule of 40', latest.rule_of_40 !== null && latest.rule_of_40 !== undefined ? `${Number(latest.rule_of_40) >= 0 ? '+' : ''}${fmtNum(latest.rule_of_40, 1)}` : '—', '营收增速 + FCF 利润率'),
   ].join('');
 }
@@ -684,6 +692,11 @@ export async function mount(root, params, ctx) {
 
       <div class="section-holder stock-sections">
       <div class="section-tabs" data-sections role="group" aria-label="公司研究"></div>
+      <div data-section="research" data-label="投研框架">
+        <div class="sr-root" data-stock-research>
+          <section class="panel"><div class="panel-body">${ui.loadingInline('正在构建机构级个股投研框架（EV 估值、ROIC-WACC、反推 DCF、会计取证、杜邦与 CAPM 因子）…')}</div></section>
+        </div>
+      </div>
       <div data-section="price" data-label="行情与技术">
       <div class="stock-main-grid">
         <section class="panel technical-panel">
@@ -716,7 +729,8 @@ export async function mount(root, params, ctx) {
               <div class="studio-basics">
                 <span class="studio-role">基础</span>
                 <div class="studio-switches" role="group" aria-label="基础指标和显示">
-                  <button type="button" class="chart-toggle" data-chart-toggle="ma" title="叠加所选周期的简单均线">MA</button>
+                  <button type="button" class="chart-toggle" data-chart-toggle="ma" title="叠加所选周期的移动平均线">MA</button>
+                  <button type="button" class="chart-toggle chart-toggle-mode" data-ma-type-toggle title="在简单均线（SMA）与指数均线（EMA）间切换">${chartPrefs.maType === 'ema' ? 'EMA' : 'SMA'}</button>
                   <button type="button" class="chart-toggle" data-chart-toggle="macd" title="MACD 副图">MACD</button>
                   <button type="button" class="chart-toggle" data-chart-toggle="rsi" title="RSI 副图">RSI</button>
                   <button type="button" class="chart-toggle" data-chart-toggle="levels" title="最近波段的支撑与压力">价位</button>
@@ -926,6 +940,14 @@ export async function mount(root, params, ctx) {
       button.setAttribute('aria-pressed', String(active));
       button.disabled = unavailable;
     });
+    const maModeBtn = $('[data-ma-type-toggle]', root);
+    if (maModeBtn) {
+      const isEma = chartPrefs.maType === 'ema';
+      maModeBtn.textContent = isEma ? 'EMA' : 'SMA';
+      maModeBtn.classList.toggle('active', !chartIntraday && chartPrefs.ma && isEma);
+      maModeBtn.setAttribute('aria-pressed', String(isEma));
+      maModeBtn.disabled = unavailable;
+    }
     $$('[data-tech-preset]', root).forEach((button) => {
       const preset = TECH_PRESETS[button.dataset.techPreset];
       const active = !chartIntraday && Object.entries(preset).every(([key, value]) => key === 'name' || chartPrefs[key] === value);
@@ -948,28 +970,70 @@ export async function mount(root, params, ctx) {
     const indicators = chartPayload.indicators || {};
     const activeParams = chartPayload.indicator_params || chartPrefs.params;
     const index = chartPayload.bars.length - 1;
-    const at = (values) => isNum(values?.[index]) ? Number(values[index]) : null;
+    const at = (values, offset = 0) => isNum(values?.[index + offset]) ? Number(values[index + offset]) : null;
     const close = isNum(chartPayload.bars[index].c) ? Number(chartPayload.bars[index].c) : null;
     const band = indicators[chartPrefs.channel] || {};
     const lower = at(band.lower);
     const upper = at(band.upper);
     const position = close !== null && upper !== null && lower !== null && upper > lower ? (close - lower) / (upper - lower) * 100 : null;
+    const maPrefix = chartPrefs.maType === 'ema' ? 'ema' : 'ma';
+    const maLabel = chartPrefs.maType === 'ema' ? 'EMA' : 'MA';
+    const ma20 = at(indicators[`${maPrefix}20`] ?? indicators.ma20);
+    const ma50 = at(indicators[`${maPrefix}50`] ?? indicators.ma50);
+    const ma200 = at(indicators[`${maPrefix}200`] ?? indicators.ma200);
+    const dist200 = close !== null && ma200 !== null && ma200 > 0 ? (close / ma200 - 1) * 100 : null;
+    let stackText = '等待均线预热';
+    if (ma20 !== null && ma50 !== null && ma200 !== null) {
+      if (close > ma20 && ma20 > ma50 && ma50 > ma200) stackText = `${maLabel}20 > 50 > 200 多头排列`;
+      else if (close < ma20 && ma20 < ma50 && ma50 < ma200) stackText = `${maLabel}20 < 50 < 200 空头排列`;
+      else if (close > ma200) stackText = `站上年线 · 短期交织`;
+      else stackText = `低于年线 · 结构偏弱`;
+    } else if (ma20 !== null && ma50 !== null) {
+      stackText = ma20 >= ma50 ? `${maLabel}20 高于 ${maLabel}50` : `${maLabel}20 低于 ${maLabel}50`;
+    }
+    const rsi = at(indicators[`rsi${activeParams.rsi_period}`]);
+    const hist = at(indicators.macd?.hist);
+    const prevHist = at(indicators.macd?.hist, -1);
+    const rsiState = rsi === null ? '历史不足' : rsi >= 70 ? '超买区' : rsi <= 30 ? '超卖区' : rsi >= 50 ? '多头动量区' : '空头动量区';
+    const macdState = hist === null ? '' : ` · MACD ${hist >= 0 ? '零上' : '零下'}${prevHist !== null ? (Math.abs(hist) >= Math.abs(prevHist) ? '扩张' : '收敛') : ''}`;
     const adx = at(indicators.adx?.adx);
     const plus = at(indicators.adx?.plus_di);
     const minus = at(indicators.adx?.minus_di);
     const atr = at(indicators.atr_pct);
+    const rvol = at(indicators.rvol20);
     const flow = at(indicators[`cmf${activeParams.cmf_period}`]);
+    const mansfield = at(indicators.rs?.mansfield);
+    const rsRatio = at(indicators.rs?.ratio);
     const squeeze = at(indicators.squeeze?.on);
     const previousSqueeze = indicators.squeeze?.on?.[index - 1];
-    const trendText = adx === null ? '历史不足' : adx < 20 ? '方向性较弱' : plus > minus ? '+DI 上行占优' : plus < minus ? '−DI 下行占优' : '方向均衡';
+    const trendText = adx === null ? '历史不足' : adx < 20 ? `弱趋势 · +DI ${fmtNum(plus, 1)} / −DI ${fmtNum(minus, 1)}` : plus > minus ? `+DI ${fmtNum(plus, 1)} 上行占优` : plus < minus ? `−DI ${fmtNum(minus, 1)} 下行占优` : '多空均衡';
+    const squeezeNote = squeeze === 1 ? 'BB/KC 收缩中' : squeeze === 0 ? (previousSqueeze === 1 ? '刚解除收缩' : '波动正常') : '历史不足';
+    const rvolNote = rvol === null ? '' : rvol >= 1.5 ? '放量' : rvol <= 0.7 ? '缩量' : '平量';
     const methods = [CHANNELS[chartPrefs.channel], TRENDS[chartPrefs.trend], STUDIES[chartPrefs.study]].filter((method) => method.formula);
-    caption.innerHTML = `<span>最新状态 <b>${esc(chartPayload.bars[index].t)}</b></span>` + methods.map((method) => `<span>${esc(method.name)} <b>${esc(method.summary(activeParams))}</b></span>`).join('');
-    const tile = (label, value, sub, extra = '') => `<div class="technical-stat"><span>${label}</span><strong>${value}</strong><small>${sub}</small>${extra}</div>`;
+    caption.innerHTML = `<span>最新状态 <b>${esc(chartPayload.bars[index].t)}</b></span><span>均线口径 <b>${maLabel}</b></span>` + methods.map((method) => `<span>${esc(method.name)} <b>${esc(method.summary(activeParams))}</b></span>`).join('');
+    const tile = (label, value, sub, { cls = '', extra = '' } = {}) => `<div class="technical-stat"><span>${label}</span><strong class="${cls}">${value}</strong><small>${sub}</small>${extra}</div>`;
     holder.innerHTML =
+      tile(`均线结构 · 较 ${maLabel}200`, dist200 === null ? '—' : `${dist200 >= 0 ? '+' : ''}${fmtNum(dist200, 1)}<em>%</em>`, stackText, { cls: tone(dist200) }) +
+      tile(`动量状态 · RSI${activeParams.rsi_period}`, rsi === null ? '—' : fmtNum(rsi, 1), `${rsiState}${macdState}`, { cls: rsi !== null ? (rsi >= 70 ? 'neg' : rsi <= 30 ? 'pos' : '') : '' }) +
       tile(`趋势强度 · ADX${activeParams.adx_period}`, adx === null ? '—' : fmtNum(adx, 1), trendText) +
-      tile(`通道位置 · ${esc(CHANNELS[chartPrefs.channel].name)}`, position === null ? '—' : `${fmtNum(position, 1)}<em>%</em>`, upper !== null && lower !== null ? `${fmtPrice(lower)} — ${fmtPrice(upper)}` : '选择通道并等待足够历史', position === null ? '' : `<div class="technical-position" aria-hidden="true"><i style="left:${clampPercent(position)}%"></i></div>`) +
-      tile(`真实波幅 · ATR${activeParams.atr_period}`, atr === null ? '—' : `${fmtNum(atr, 2)}<em>%</em>`, squeeze === 1 ? 'BB / KC 波动收缩中' : squeeze === 0 ? previousSqueeze === 1 ? 'BB / KC 刚解除收缩' : 'BB / KC 未收缩' : '历史不足') +
-      tile(`量价压力 · CMF${activeParams.cmf_period}`, flow === null ? '—' : `${flow > 0 ? '+' : ''}${fmtNum(flow, 3)}`, flow === null ? '成交量或历史不足' : flow > 0 ? '收盘位置偏向区间上部' : flow < 0 ? '收盘位置偏向区间下部' : '量价压力均衡');
+      tile(
+        `波动与通道 · ATR${activeParams.atr_period}`,
+        atr === null ? '—' : `${fmtNum(atr, 2)}<em>%</em>`,
+        position !== null ? `${esc(CHANNELS[chartPrefs.channel].name)} ${fmtNum(position, 0)}% · ${squeezeNote}` : squeezeNote,
+        { extra: position === null ? '' : `<div class="technical-position" aria-hidden="true"><i style="left:${clampPercent(position)}%"></i></div>` },
+      ) +
+      tile(
+        `量价确认 · RVOL20`,
+        rvol === null ? '—' : `${fmtNum(rvol, 2)}<em>x</em>`,
+        `${rvolNote ? `${rvolNote} · ` : ''}CMF${activeParams.cmf_period} ${flow === null ? '—' : `${flow > 0 ? '+' : ''}${fmtNum(flow, 3)}`}`,
+        { cls: flow !== null ? tone(flow) : '' },
+      ) +
+      tile(
+        '相对强弱 · Mansfield RS',
+        mansfield === null ? '—' : `${mansfield >= 0 ? '+' : ''}${fmtNum(mansfield, 1)}<em>%</em>`,
+        mansfield === null ? '等待与 SPY 对齐' : `${mansfield >= 0 ? '跑赢' : '跑输'}标普 500 50D 趋势 · RS ${fmtNum(rsRatio, 1)}`,
+        { cls: tone(mansfield) },
+      );
   }
 
   function paintChartPayload(payload, range) {
@@ -1079,6 +1143,18 @@ export async function mount(root, params, ctx) {
       store.setChartPref(key, chartPrefs[key]);
       paintChartPayload(chartPayload, chartRange);
     });
+  });
+
+  $('[data-ma-type-toggle]', root)?.addEventListener('click', () => {
+    if (!chartPayload || chartIntraday || chartBusy) return;
+    const next = chartPrefs.maType === 'ema' ? 'sma' : 'ema';
+    chartPrefs.maType = next;
+    store.setChartPref('maType', next);
+    if (!chartPrefs.ma) {
+      chartPrefs.ma = true;
+      store.setChartPref('ma', true);
+    }
+    paintChartPayload(chartPayload, chartRange);
   });
 
   const paramSheetEl = $('[data-param-sheet]', root);
@@ -1504,11 +1580,43 @@ export async function mount(root, params, ctx) {
     });
   });
 
+  async function loadResearch() {
+    const host = $('[data-stock-research]', root);
+    if (!host) return;
+    const posPromise = api.get(`/api/stocks/${encodeURIComponent(symbol)}/positioning`, {
+      signal,
+      timeout: 35000,
+    }).catch(() => null);
+    try {
+      const payload = await api.get(`/api/stocks/${encodeURIComponent(symbol)}/research`, {
+        signal,
+        timeout: 60000,
+      });
+      if (!isActive() || disposed) return;
+      renderStockResearch(host, payload, {
+        symbol,
+        onJumpTab: (key) => root.querySelector(`[data-section-key="${key}"]`)?.click(),
+      });
+      const posPayload = await posPromise;
+      if (!isActive() || disposed) return;
+      renderPositioning($('[data-sr-positioning]', host), posPayload);
+    } catch (error) {
+      if (error?.name === 'AbortError' || disposed) return;
+      host.innerHTML = `<section class="panel">${ui.errorPanel(error.message || '个股投研框架加载失败')}</section>`;
+      ui.bindRetry(host, () => {
+        host.innerHTML = `<section class="panel"><div class="panel-body">${ui.loadingInline('正在重新计算投研框架…')}</div></section>`;
+        loadResearch();
+      });
+    }
+  }
+
   const visited = new Set();
   bindSections(root, params.section, (section) => {
     if (visited.has(section)) return charts.resizeAll();
     visited.add(section);
-    if (section === 'price') {
+    if (section === 'research') {
+      loadResearch();
+    } else if (section === 'price') {
       const initialChart = data.chart || {};
       if (!paintChartPayload(initialChart, initialChart.range || '1Y')) loadChart('1Y');
     } else if (section === 'financials') {

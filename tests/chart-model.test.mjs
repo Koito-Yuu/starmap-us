@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aggregate, alignDrawings, average, measure, rangeStart } from '../web/assets/js/chart-model.js';
+import { aggregate, alignDrawings, average, bollinger, ema, macdSeries, measure, rangeStart, rsiSeries } from '../web/assets/js/chart-model.js';
 
 const sessions = [
   { t: '2024-12-30', o: 9, h: 11, l: 8, c: 10, v: 100 },
@@ -57,4 +57,30 @@ test('drawings stay on the same period as the latest weekly or monthly close adv
   assert.deepEqual(month.b, ['2025-01-31', 12]);
   assert.deepEqual(alignDrawings([trend, level], updated, 'D'), [level]);
   assert.equal(trend.b[0], dates[3]);
+  const fib = { type: 'fib', a: [dates[0], 10], b: [dates[3], 12] };
+  assert.deepEqual(alignDrawings([fib], updated, 'W'), [
+    { type: 'fib', a: [updated[0], 10], b: [updated[1], 12] },
+  ]);
+});
+
+test('EMA, Bollinger, RSI, and MACD compute cleanly over multi-bar series', () => {
+  const series = Array.from({ length: 40 }, (_, i) => ({
+    t: `2025-01-${String(i + 1).padStart(2, '0')}`,
+    c: 100 + i * 1.5 + (i % 2 === 0 ? 1 : -1),
+  }));
+  const e5 = ema(series, 5);
+  assert.equal(e5[3], null);
+  assert.ok(Number.isFinite(e5[4]) && e5[39] > e5[4]);
+
+  const bb = bollinger(series, 20, 2);
+  assert.equal(bb.mid[18], null);
+  assert.ok(bb.upper[39] > bb.mid[39] && bb.mid[39] > bb.lower[39]);
+
+  const rsi = rsiSeries(series, 14);
+  assert.equal(rsi[13], null);
+  assert.ok(rsi[39] > 50 && rsi[39] <= 100);
+
+  const macd = macdSeries(series, 12, 26, 9);
+  assert.equal(macd.dif[24], null);
+  assert.ok(Number.isFinite(macd.dif[39]) && Number.isFinite(macd.dea[39]) && Number.isFinite(macd.hist[39]));
 });

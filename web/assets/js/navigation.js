@@ -4,23 +4,24 @@ import { esc, icon } from './ui.js';
 import { debounce } from './utils.js';
 
 const sections = [
-  ['市场研究', [
-    ['brief', '跨资产晨报', 'grid', '晨报', 'brief'],
-    ['chart', '专业图表', 'candles', '图表', 'chart k线 画线'],
-    ['overview', '市场总览', 'globe', '市场', 'overview'],
-    ['signals', '市场信号', 'activity', '', 'signals vix'],
-    ['macro', '宏观研究', 'layers', '', 'macro fomc cpi'],
+  ['每日与市场', [
+    ['brief', '跨资产晨报', 'grid', '晨报', 'brief 晨报 风险'],
+    ['overview', '市场总览', 'globe', '市场', 'overview 指数 热力图'],
+    ['signals', '市场信号', 'activity', '', 'signals vix 信用 宽度'],
+    ['chart', '专业图表', 'candles', '图表', 'chart k线 画线 黄金分割'],
   ]],
-  ['深度专题', [
-    ['capital', 'AI 资本开支', 'cpu', '', 'capex mag7'],
+  ['宏观与金融稳定', [
+    ['macro', '宏观研究', 'layers', '', 'macro fomc cpi pce 泰勒规则'],
+    ['stability', '金融稳定', 'radar', '', 'stability fsr 脆弱性 gar ofr ebp'],
     ['liquidity', '流动性传导', 'link', '', 'liquidity 信用 美元 利差'],
+    ['capital', 'AI 资本开支', 'cpu', '', 'capex mag7 资本开支'],
   ]],
-  ['投研工具', [
-    ['watchlist', '自选研究', 'star', '自选', 'watchlist'],
-    ['screener', '智能选股', 'filter', '', 'screener'],
-    ['compare', '多股对比', 'compare', '', 'compare'],
-    ['fund', '基金档案', 'wallet', '', 'fund'],
-    ['portfolio', '组合回测', 'briefcase', '', 'portfolio'],
+  ['个股与组合', [
+    ['screener', '智能选股', 'filter', '', 'screener 选股'],
+    ['watchlist', '自选研究', 'star', '自选', 'watchlist 自选'],
+    ['compare', '多股对比', 'compare', '', 'compare 对比'],
+    ['portfolio', '组合实验室', 'briefcase', '', 'portfolio 组合 回测 因子 压力测试'],
+    ['fund', '基金档案', 'wallet', '', 'fund 基金 etf'],
   ]],
 ];
 
@@ -46,9 +47,12 @@ export function setupNav(navigate) {
   const more = document.getElementById('more-nav');
   const top = document.getElementById('workspace-nav');
   const groups = [
-    ['晨报', 'brief'], ['市场', 'overview', 'signals'], ['图表', 'chart'],
-    ['研究', 'macro', 'capital', 'liquidity', 'fund'],
-    ['选股器', 'screener'], ['工具', 'watchlist', 'compare', 'portfolio'],
+    ['晨报', 'brief'],
+    ['市场', 'overview', 'signals'],
+    ['宏观', 'macro', 'stability', 'liquidity', 'capital'],
+    ['图表', 'chart'],
+    ['选股', 'screener', 'watchlist', 'compare'],
+    ['组合', 'portfolio', 'fund'],
   ];
   top.innerHTML = groups.map(([title, key, ...items]) => items.length
     ? `<div class="menu-group"><button type="button" aria-expanded="false" aria-controls="drop-${key}">${title}${icon('chevronDown', 14)}</button>

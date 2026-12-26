@@ -1,35 +1,41 @@
 /* Terminal chrome */
 .app, .shell { min-width: 0; min-height: 100dvh; }
 .shell { display: flex; flex-direction: column; }
-.shell .main { padding: 22px var(--gutter) 32px; max-width: 1900px; min-width: 0; }
+.shell .main { padding: 24px var(--gutter) 38px; max-width: 1760px; width: 100%; margin-inline: auto; min-width: 0; }
 .workspace-bar, .drawer-head, .rail-foot, .wordmark, .tool, .find-box, #workspace-nav, #workspace-nav > a,
 .menu-group > button, #primary-nav a, .menu-group a, .rail-foot button { display: flex; align-items: center; }
-.workspace-bar { position: sticky; top: 0; z-index: 86; height: var(--bar); background: var(--panel); border-bottom: 1px solid var(--border); padding: 0 14px; gap: 5px; }
+.workspace-bar { position: sticky; top: 0; z-index: 86; height: var(--bar); background: color-mix(in srgb, var(--panel) 92%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); padding: 0 16px; gap: 6px; }
 .wordmark, .wordmark:hover { flex: none; gap: 7px; color: var(--text); font: 790 22px/1 Inter,sans-serif; letter-spacing: -.057em; }
 .wordmark strong { font-weight: inherit; }
 .wordmark img { width: 32px; height: 32px; }
 .workspace-bar .wordmark { margin: 0 18px 0 6px; }
 .tool, .rail button, #workspace-nav button, #dock button { border: 0; background: transparent; cursor: pointer; }
-.tool { flex: none; width: 34px; height: 34px; justify-content: center; color: var(--text-dim); border-radius: 7px; padding: 0; }
-.tool:hover, .rail button:hover, #workspace-nav button:hover, #workspace-nav a:hover { background: var(--panel-2); color: var(--text); }
+.tool { flex: none; width: 34px; height: 34px; justify-content: center; color: var(--text-dim); border-radius: 8px; padding: 0; transition: background-color var(--motion) var(--ease-out), color var(--motion) var(--ease-out), transform var(--motion-fast) var(--ease-out); }
+.tool:hover:not(:disabled), .rail button:hover, #workspace-nav button:hover, #workspace-nav a:hover { background: var(--panel-2); color: var(--text); }
+.tool:active:not(:disabled), #workspace-nav button:active, #workspace-nav a:active { transform: scale(0.95); }
 #sidebar-collapse[aria-expanded=true], .tool.on { color: var(--accent); background: var(--accent-soft); }
 .tool.is-spinning svg { animation: spin .85s linear infinite; }
 .workspace-bar svg:not(.icon) { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 [data-theme=dark] .theme-btn .icon-moon, [data-theme=light] .theme-btn .icon-sun { display: none; }
 .finder { flex: 0 1 clamp(206px,19vw,365px); position: relative; min-width: 140px; }
-.find-box { height: 34px; padding: 0 10px 0 12px; gap: 8px; border-radius: 18px; border: 1px solid transparent; background: var(--panel-2); color: var(--text-mute); }
-.find-box:focus-within { border-color: var(--accent); background: var(--panel); }
+.find-box { height: 34px; padding: 0 10px 0 12px; gap: 8px; border-radius: 18px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text-mute); transition: border-color var(--motion) var(--ease-out), background-color var(--motion) var(--ease-out), box-shadow var(--motion) var(--ease-out); }
+.find-box:hover { border-color: var(--border-strong); }
+.find-box:focus-within { border-color: var(--accent); background: var(--panel); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
 .find-box input { font-size: 13px; border: none; outline: none; min-width: 0; background: none; padding: 0; flex: 1; color: var(--text); }
 .find-box input::placeholder { color: var(--text-mute); }
 .find-box kbd { background: none; padding: 1px 5px; font-size: 10px; color: var(--text-mute); }
 #workspace-nav { gap: 3px; margin: 0 auto 0 clamp(8px,1vw,27px); height: 100%; }
 #workspace-nav > a, .menu-group > button, #primary-nav a, .menu-group a, .rail-foot button {
-  gap: 6px; color: var(--text); font: 540 14px/1.3 var(--sans); white-space: nowrap; height: 36px; border-radius: 6px; padding: 0 clamp(9px,.86vw,17px);
+  gap: 6px; color: var(--text-dim); font: 540 13.5px/1.3 var(--sans); white-space: nowrap; height: 34px; border-radius: 7px; padding: 0 clamp(9px,.86vw,15px); transition: background var(--motion) ease, color var(--motion) ease;
 }
-#workspace-nav > .active, #workspace-nav > .active button, #workspace-nav [aria-expanded=true], #primary-nav a.active, .menu-group a.active { color: var(--accent); }
-#workspace-nav > .active, #workspace-nav > .active button { font-weight: 650; }
+#workspace-nav > .active, #workspace-nav > .active button, #workspace-nav [aria-expanded=true], #primary-nav a.active, .menu-group a.active { color: var(--accent); background: var(--accent-soft); }
+#workspace-nav > .active, #workspace-nav > .active button { font-weight: 640; }
 .menu-group { position: relative; }
-.menu-group > div { position: absolute; left: 0; top: calc(100% + 6px); min-width: 200px; padding: 5px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); box-shadow: var(--chart-tooltip-shadow); }
+.menu-group > div { position: absolute; left: 0; top: calc(100% + 6px); min-width: 204px; padding: 5px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--panel); box-shadow: var(--chart-tooltip-shadow); animation: pop-in 140ms var(--ease-out) both; }
+@keyframes pop-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
 .menu-group a, #primary-nav a { height: 41px; gap: 13px; margin: 1px 0; }
 .menu-group a svg { color: var(--text-mute); }
 .workspace-bar .session { padding-right: 13px; margin-right: 6px; border-color: var(--border); }
@@ -99,7 +105,7 @@
 .board-columns button::after { content: attr(data-order); color: var(--accent); }
 .board-table { max-height: 42dvh; overflow: auto; scrollbar-width: thin; }
 .board-table p { padding: 14px; color: var(--text-mute); }
-.board-row { height: 39px; font: 480 12.5px var(--numeric); position: relative; }
+.board-row { height: 39px; font: 480 12.5px var(--numeric); position: relative; transition: background-color var(--motion) var(--ease-out); }
 .board-row:hover { background: var(--panel-2); }
 .board-row[aria-pressed=true] { background: var(--accent-soft); }
 .board-row[aria-pressed=true]::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }

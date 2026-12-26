@@ -8,6 +8,7 @@ from server.data.china import (
     _policy_phases,
     _policy_steps,
     _post_decision,
+    _sample_aligned,
     _segment_returns,
 )
 
@@ -130,6 +131,19 @@ class ReturnTests(unittest.TestCase):
         self.assertAlmostEqual(result["averages"]["sh"], (106 / 101 - 1) * 100, places=2)
         self.assertEqual(result["samples"]["sh"], 1)
 
+    def test_post_decision_excludes_decisions_before_index_launch(self):
+        # Late-launching index (like STAR 50) must never count Fed decisions before its first bar.
+        points = [{"d": f"2020-01-{index + 1:02d}", "c": 1000.0 + index * 20} for index in range(15)]
+        steps = [
+            {"d": "2014-01-01", "v": 0.125},
+            {"d": "2015-12-16", "v": 0.375},
+            {"d": "2018-12-20", "v": 2.375},
+            {"d": "2020-01-03", "v": 2.125},
+        ]
+        result = _post_decision({"kc50": points}, steps, horizon=5)
+        self.assertEqual(result["samples"]["kc50"], 1)
+        self.assertAlmostEqual(result["averages"]["kc50"], (1140.0 / 1040.0 - 1) * 100, places=2)
+
     def test_segment_returns_use_nearest_closes(self):
         points = [
             {"d": "2026-01-02", "c": 100.0},
@@ -139,6 +153,22 @@ class ReturnTests(unittest.TestCase):
         phases = [{"kind": "up", "start": "2026-01-05", "end": "2026-02-25", "label": "加息①", "range": "26.01-26.02"}]
         result = _segment_returns({"sh": points}, phases)
         self.assertEqual(result[0]["returns"]["sh"], -1.0)
+
+    def test_aligned_sampling_keeps_late_launching_index_contiguous(self):
+        from datetime import date, timedelta
+
+        start = date(2014, 1, 1)
+        sh = [{"d": (start + timedelta(days=i)).isoformat(), "c": 2000.0 + i} for i in range(1200)]
+        # Late-launching index (like STAR 50 / kc50) starts halfway through anchor span.
+        kc_start = sh[700]["d"]
+        kc = [{"d": p["d"], "c": 1000.0 + i} for i, p in enumerate(sh[700:])]
+        aligned = _sample_aligned({"sh": sh, "kc50": kc}, anchor_id="sh", max_points=200)
+        sh_dates = {p["d"] for p in aligned["sh"] if p["d"] >= kc_start}
+        kc_dates = {p["d"] for p in aligned["kc50"]}
+        # Every anchor trading day on/after kc50 launch must be present in kc50 with zero gaps.
+        self.assertEqual(sh_dates, kc_dates)
+        self.assertIn(kc[0]["d"], kc_dates)
+        self.assertIn(kc[-1]["d"], kc_dates)
 
 
 if __name__ == "__main__":

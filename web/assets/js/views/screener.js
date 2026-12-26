@@ -134,7 +134,11 @@ export async function mount(root, params, ctx) {
     (item) => item.pe !== null || item.pb !== null || item.dividend_yield !== null || item.chg_ytd !== null,
   );
 
-  const industries = Array.from(new Set(state.items.map((item) => item.industry).filter(Boolean)))
+  const validIndustry = (value) => {
+    const text = String(value || '').trim();
+    return text && !/^[-—–]+$/.test(text) && text.toLowerCase() !== 'n/a';
+  };
+  const industries = Array.from(new Set(state.items.map((item) => item.industry).filter(validIndustry)))
     .map((name) => ({ name, count: state.items.filter((item) => item.industry === name).length }))
     .sort((a, b) => b.count - a.count);
 

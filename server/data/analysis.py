@@ -391,8 +391,11 @@ def _technical_obv(close: pd.Series, volume: pd.Series) -> pd.Series:
     return pd.Series(result)
 
 
-def indicator_series(bars: list[dict[str, Any]],
-                     params: dict[str, Any] | None = None) -> dict[str, Any]:
+def indicator_series(
+    bars: list[dict[str, Any]],
+    params: dict[str, Any] | None = None,
+    spy_bars: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     effective = normalize_indicator_params(params)
     # No explicit params keeps the historical MA set, including ma10, for API compatibility.
     ma_periods = (5, 10, 20, 50, 200) if params is None else effective["ma_periods"]
@@ -407,8 +410,12 @@ def indicator_series(bars: list[dict[str, Any]],
         f"ma{period}": close.rolling(period, min_periods=period).mean()
         for period in ma_periods
     }
+    for period in ma_periods:
+        indicators[f"ema{period}"] = _technical_smooth(close, period, 2 / (period + 1))
     for period in (5, 20):
         indicators[f"vol_ma{period}"] = volume.rolling(period, min_periods=period).mean()
+    vol_ma20 = indicators["vol_ma20"]
+    indicators["rvol20"] = volume / vol_ma20.where(vol_ma20 > 0)
 
     dif = (_technical_smooth(close, effective["macd_fast"], 2 / (effective["macd_fast"] + 1))
            - _technical_smooth(close, effective["macd_slow"], 2 / (effective["macd_slow"] + 1)))
@@ -538,6 +545,27 @@ def indicator_series(bars: list[dict[str, Any]],
         "on": on,
         "momentum": _technical_ols(centered_close, momentum_period)["mid"],
     }
+    if spy_bars:
+        spy_map = {
+            str(b["t"])[:10]: float(b["c"])
+            for b in spy_bars
+            if b.get("t") and b.get("c") is not None and float(b["c"]) > 0
+        }
+        spy_aligned = pd.Series(
+            [spy_map.get(str(bar.get("t") or "")[:10], math.nan) for bar in bars],
+            dtype=float,
+        )
+        raw_ratio = close / spy_aligned.where(spy_aligned > 0)
+        first_valid = raw_ratio.dropna()
+        if not first_valid.empty and float(first_valid.iloc[0]) > 0:
+            rs_index = raw_ratio / float(first_valid.iloc[0]) * 100.0
+            rs_ma50 = rs_index.rolling(50, min_periods=20).mean()
+            rs_mansfield = (rs_index / rs_ma50.where(rs_ma50 > 0) - 1.0) * 100.0
+            indicators["rs"] = {
+                "ratio": rs_index,
+                "ma50": rs_ma50,
+                "mansfield": rs_mansfield,
+            }
     return _technical_export(indicators)
 
 
@@ -606,6 +634,7 @@ def score_stock(
     universe_items: list[dict[str, Any]],
     dividend: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Return auditable peer valuation percentiles and technical snapshot (no synthetic score)."""
     annual = financials.get("annual") or []
     quarterly = financials.get("quarterly") or []
     latest_annual = annual[0] if annual else (quarterly[0] if quarterly else {})
@@ -632,202 +661,9 @@ def score_stock(
 
     pe_pct = _percentile_rank(float(pe) if pe is not None and pe > 0 else None, sector_pe_values)
     pb_pct = _percentile_rank(float(pb) if pb is not None and pb > 0 else None, sector_pb_values)
-    valuation_parts = []
-    valuation_detail = []
-    if pe_pct is not None:
-        valuation_parts.append(100 - pe_pct)
-        valuation_detail.append(f"PE {pe:.1f}x，行业 {pe_pct:.0f}% 分位")
-    if pb_pct is not None:
-        valuation_parts.append(100 - pb_pct)
-        valuation_detail.append(f"PB {pb:.1f}x，行业 {pb_pct:.0f}% 分位")
-    valuation_score = float(np.mean(valuation_parts)) if valuation_parts else 55.0
-    if pe is not None and pe < 0:
-        valuation_score = min(valuation_score, 25)
-        valuation_detail.append("公司当前亏损，PE 不适用")
-    if not valuation_detail:
-        valuation_detail.append("行业估值样本不足，按中性处理")
-
-    revenue_yoy = latest_quarter.get("revenue_yoy")
-    profit_yoy = latest_quarter.get("net_profit_yoy")
-    growth_parts = [
-        part
-        for part in (
-            _interp([(-25, 8), (-10, 25), (0, 42), (10, 63), (25, 82), (50, 95)], revenue_yoy),
-            _interp([(-40, 5), (-20, 22), (0, 45), (15, 68), (35, 86), (80, 96)], profit_yoy),
-        )
-        if part is not None
-    ]
-    growth_score = float(np.mean(growth_parts)) if growth_parts else 50.0
-    if (latest_quarter.get("net_profit") or 0) < 0:
-        growth_score = min(growth_score, 40)
-    growth_detail = []
-    if revenue_yoy is not None:
-        growth_detail.append(f"营收同比 {revenue_yoy:+.1f}%")
-    if profit_yoy is not None:
-        growth_detail.append(f"净利同比 {profit_yoy:+.1f}%")
-    if not growth_detail:
-        growth_detail.append("暂无最新增速数据")
-
-    profitability_parts = [
-        part
-        for part in (
-            _interp([(0, 12), (20, 35), (40, 60), (60, 80), (80, 92)], latest_annual.get("gross_margin")),
-            _interp([(0, 10), (5, 35), (10, 55), (20, 75), (30, 88), (45, 95)], latest_annual.get("net_margin")),
-            _interp([(0, 15), (5, 35), (10, 50), (15, 68), (25, 85), (40, 95)], latest_annual.get("roe")),
-        )
-        if part is not None
-    ]
-    profitability_score = float(np.mean(profitability_parts)) if profitability_parts else 50.0
-    profitability_detail = []
-    if latest_annual.get("gross_margin") is not None:
-        profitability_detail.append(f"毛利率 {latest_annual['gross_margin']:.1f}%")
-    if latest_annual.get("net_margin") is not None:
-        profitability_detail.append(f"净利率 {latest_annual['net_margin']:.1f}%")
-    if latest_annual.get("roe") is not None:
-        profitability_detail.append(f"ROE {latest_annual['roe']:.1f}%")
-    if not profitability_detail:
-        profitability_detail.append("暂无利润率数据")
-
-    is_financial = any(keyword in industry for keyword in ("金融", "银行", "保险"))
-    health_parts = []
-    if is_financial:
-        health_score = 52.0
-        health_detail = "金融行业负债结构特殊，健康度按中性处理"
-    else:
-        debt_score = _interp([(0, 92), (20, 86), (40, 70), (60, 50), (80, 25), (100, 8)], latest_annual.get("debt_ratio"))
-        current_score = _interp([(0.5, 20), (1.0, 45), (1.5, 65), (2.0, 80), (3.0, 90)], latest_annual.get("current_ratio"))
-        health_parts = [part for part in (debt_score, current_score) if part is not None]
-        health_score = float(np.mean(health_parts)) if health_parts else 55.0
-        if (latest_annual.get("ocf_to_debt") or 0) > 0.2:
-            health_score = min(100, health_score + 4)
-        health_detail = []
-        if latest_annual.get("debt_ratio") is not None:
-            health_detail.append(f"负债率 {latest_annual['debt_ratio']:.1f}%")
-        if latest_annual.get("current_ratio") is not None:
-            health_detail.append(f"流动比率 {latest_annual['current_ratio']:.2f}")
-        if not health_detail:
-            health_detail.append("暂无资产负债表数据")
-
     technical = _technical_snapshot(bars, quote)
-    momentum_parts = [
-        part
-        for part in (
-            _interp([(-15, 10), (0, 50), (10, 78), (25, 92)], technical.get("ret_1m")),
-            _interp([(-25, 10), (0, 50), (20, 82), (50, 95)], technical.get("ret_3m")),
-            _interp([(-30, 10), (0, 50), (30, 85), (80, 97)], technical.get("ret_ytd")),
-        )
-        if part is not None
-    ]
-    momentum_score = float(np.mean(momentum_parts)) if momentum_parts else 50.0
-    compare_mode = 0
-    if technical.get("ma20") and technical.get("last"):
-        compare_mode += 3 if technical["last"] > technical["ma20"] else -3
-    if technical.get("ma50") and technical.get("last"):
-        compare_mode += 3 if technical["last"] > technical["ma50"] else -3
-    if technical.get("ma200") and technical.get("last"):
-        compare_mode += 4 if technical["last"] > technical["ma200"] else -5
-    momentum_score = _clamp(momentum_score + compare_mode)
-    momentum_detail = []
-    if technical.get("ret_1m") is not None:
-        momentum_detail.append(f"近1月 {technical['ret_1m']:+.1f}%")
-    if technical.get("ret_3m") is not None:
-        momentum_detail.append(f"近3月 {technical['ret_3m']:+.1f}%")
-    if technical.get("ret_ytd") is not None:
-        momentum_detail.append(f"年初至今 {technical['ret_ytd']:+.1f}%")
-    if not momentum_detail:
-        momentum_detail.append("行情样本不足")
-
-    factors_raw = [
-        ("valuation", "估值", valuation_score, 0.20, "；".join(valuation_detail)),
-        ("growth", "成长", growth_score, 0.20, "；".join(growth_detail)),
-        ("profitability", "盈利", profitability_score, 0.20, "；".join(profitability_detail)),
-        ("health", "财务健康", health_score, 0.15, "；".join(health_detail)),
-        ("momentum", "动量", momentum_score, 0.25, "；".join(momentum_detail)),
-    ]
-    weight_total = sum(item[3] for item in factors_raw)
-    total = sum(item[2] * item[3] for item in factors_raw) / weight_total if weight_total else 50
-    total = round(_clamp(total), 1)
-
-    if total >= 78:
-        verdict, verdict_tone = "积极关注", "positive"
-    elif total >= 65:
-        verdict, verdict_tone = "中性偏多", "positive"
-    elif total >= 50:
-        verdict, verdict_tone = "中性观察", "neutral"
-    elif total >= 35:
-        verdict, verdict_tone = "偏谨慎", "caution"
-    else:
-        verdict, verdict_tone = "风险较高", "danger"
-
-    reasons = []
-    if pe_pct is not None:
-        if pe_pct <= 35:
-            reasons.append(f"估值相对行业偏低：PE {pe:.1f}x，处于行业 {pe_pct:.0f}% 分位。")
-        elif pe_pct >= 70:
-            reasons.append(f"估值高于行业多数公司：PE {pe:.1f}x，处于行业 {pe_pct:.0f}% 分位。")
-        else:
-            reasons.append(f"估值处于行业中段：PE {pe:.1f}x，行业 {pe_pct:.0f}% 分位。")
-    if revenue_yoy is not None:
-        reasons.append(
-            f"最近季度营收同比 {revenue_yoy:+.1f}%"
-            + ("，增长动能较强。" if revenue_yoy >= 10 else "，增长较为平稳。" if revenue_yoy >= 0 else "，收入端承压。")
-        )
-    if latest_annual.get("net_margin") is not None and latest_annual.get("gross_margin") is not None:
-        reasons.append(
-            f"盈利质量：毛利率 {latest_annual['gross_margin']:.1f}%、净利率 {latest_annual['net_margin']:.1f}%。"
-        )
-    if not is_financial and latest_annual.get("debt_ratio") is not None:
-        reasons.append(
-            f"资产负债率 {latest_annual['debt_ratio']:.1f}%"
-            + ("，杠杆水平偏高。" if latest_annual["debt_ratio"] >= 70 else "，财务结构相对稳健。")
-        )
-    if technical.get("ret_3m") is not None:
-        reasons.append(
-            f"近 3 个月股价 {technical['ret_3m']:+.1f}%"
-            + ("，趋势偏强。" if technical["ret_3m"] > 5 else "，趋势偏弱。" if technical["ret_3m"] < -5 else "，横盘震荡。")
-        )
-    reasons = reasons[:5]
-
-    risks = []
-    if pe is not None and pe < 0:
-        risks.append("公司当前处于亏损状态，市盈率不具参考意义。")
-    if not is_financial and (latest_annual.get("debt_ratio") or 0) >= 80:
-        risks.append(f"资产负债率 {latest_annual['debt_ratio']:.1f}%，偿债压力需要关注。")
-    if (latest_annual.get("current_ratio") or 99) < 1:
-        risks.append(f"流动比率 {latest_annual['current_ratio']:.2f}，短期流动性偏紧。")
-    if (revenue_yoy or 0) < 0:
-        risks.append("最新季度营收同比下滑，需跟踪需求变化。")
-    if (profit_yoy or 0) < -20:
-        risks.append("净利润同比大幅下滑，盈利端存在压力。")
-    if technical.get("rsi") and technical["rsi"] > 75:
-        risks.append(f"RSI {technical['rsi']:.0f}，短线超买。")
-    if technical.get("rsi") and technical["rsi"] < 25:
-        risks.append(f"RSI {technical['rsi']:.0f}，短线超卖。")
-    if (technical.get("from_high") or 0) <= -30:
-        risks.append(f"较 52 周高点回撤 {abs(technical['from_high']):.0f}%。")
-    if technical.get("ma200") and technical.get("last") and technical["last"] < technical["ma200"]:
-        risks.append("股价位于 200 日均线下方，中期趋势偏弱。")
-    if not risks:
-        risks.append("暂未发现显著的财务或技术面风险信号。")
-
-    factors = [
-        {
-            "key": key,
-            "label": label,
-            "score": round(float(score), 1),
-            "weight": weight,
-            "detail": detail,
-        }
-        for key, label, score, weight, detail in factors_raw
-    ]
 
     return {
-        "total": total,
-        "verdict": verdict,
-        "verdict_tone": verdict_tone,
-        "factors": factors,
-        "reasons": reasons,
-        "risks": risks,
         "metrics": {
             "pe": round(pe, 2) if pe is not None else None,
             "pb": round(pb, 2) if pb is not None else None,
@@ -842,7 +678,6 @@ def score_stock(
         },
         "technical": technical,
         "as_of": latest_quarter.get("date") or latest_annual.get("date"),
-        "disclaimer": "评分由公开财务与行情数据按固定规则计算，仅供研究参考，不构成投资建议。",
     }
 
 
@@ -867,9 +702,9 @@ def _series_metrics(returns: pd.Series, bench_returns: pd.Series | None = None) 
     annual_return = (1 + total_return) ** (252 / n) - 1
     volatility = clean.std(ddof=1) * math.sqrt(252)
     sharpe = (annual_return - RISK_FREE) / volatility if volatility else None
-    downside = clean[clean < 0]
-    downside_vol = downside.std(ddof=1) * math.sqrt(252) if len(downside) > 1 else None
-    sortino = (annual_return - RISK_FREE) / downside_vol if downside_vol else None
+    downside_sq = np.minimum(clean.to_numpy(dtype=float), 0.0) ** 2
+    downside_vol = float(np.sqrt(np.mean(downside_sq))) * math.sqrt(252) if len(clean) > 1 else None
+    sortino = (annual_return - RISK_FREE) / downside_vol if downside_vol and downside_vol > 1e-12 else None
     drawdown = cumulative / cumulative.cummax() - 1
     max_drawdown = float(drawdown.min())
     var_threshold = float(np.percentile(clean, 5))
@@ -1078,14 +913,15 @@ def risk_report(
         metrics["ulcer"] = round(float(np.sqrt((drawdown**2).mean())) * 100, 2)
         gains = float(window_returns[window_returns > 0].sum())
         losses = float(window_returns[window_returns < 0].sum())
-        metrics["tail_ratio"] = round(gains / abs(losses), 2) if losses else None
+        metrics["gain_to_pain"] = round(gains / abs(losses), 2) if losses else None
+        p95 = float(np.percentile(window_returns.to_numpy(dtype=float), 95))
+        p05 = float(np.percentile(window_returns.to_numpy(dtype=float), 5))
+        metrics["tail_ratio"] = round(abs(p95 / p05), 2) if p05 < -1e-12 else None
         metrics["up_days"] = round(float((window_returns > 0).mean() * 100), 1)
         metrics["best_day"] = round(float(window_returns.max()) * 100, 2)
         metrics["worst_day"] = round(float(window_returns.min()) * 100, 2)
         metrics["skew"] = round(float(window_returns.skew()), 2) if len(window_returns) > 3 else None
         metrics["kurtosis"] = round(float(window_returns.kurtosis()), 2) if len(window_returns) > 3 else None
-        downside = window_returns[window_returns < 0]
-        upside = window_returns[window_returns > 0]
         if bench_returns is not None:
             joined = pd.concat([window_returns, bench_returns], axis=1, join="inner").dropna()
             if len(joined) > 20:
@@ -1102,12 +938,14 @@ def risk_report(
                     if negative.any() and bench[negative].mean()
                     else None
                 )
-                downside_asset = asset[asset < 0]
-                downside_bench = bench[bench < 0]
-                if len(downside_asset) > 5 and len(downside_bench) > 5:
-                    variance = float(downside_bench.var())
+                down_bench = bench[negative]
+                down_asset = asset[negative]
+                if len(down_bench) > 5:
+                    variance = float(down_bench.var(ddof=1))
                     metrics["downside_beta"] = (
-                        round(float(downside_asset.cov(downside_bench) / variance), 2) if variance else None
+                        round(float(down_asset.cov(down_bench, ddof=1) / variance), 2)
+                        if variance > 1e-18
+                        else None
                     )
                 sharpe_series = window_returns.rolling(63).mean() * 252
                 vol_series = window_returns.rolling(63).std() * math.sqrt(252)
@@ -1642,13 +1480,12 @@ def _portfolio_metrics(
         metrics["annualized_vol"] = _portfolio_round(volatility * 100)
         if annual_return is not None and volatility > 1e-12:
             metrics["sharpe"] = _portfolio_round((annual_return - RISK_FREE) / volatility)
-        downside = returns[returns < 0]
-        if len(downside) > 1:
-            downside_volatility = float(downside.std(ddof=1)) * math.sqrt(252)
-            if downside_volatility > 1e-12 and annual_return is not None:
-                metrics["sortino"] = _portfolio_round(
-                    (annual_return - RISK_FREE) / downside_volatility
-                )
+        downside_sq = np.minimum(returns.to_numpy(dtype=float), 0.0) ** 2
+        downside_volatility = float(np.sqrt(np.mean(downside_sq))) * math.sqrt(252)
+        if downside_volatility > 1e-12 and annual_return is not None:
+            metrics["sortino"] = _portfolio_round(
+                (annual_return - RISK_FREE) / downside_volatility
+            )
 
     drawdown = values / values.cummax() - 1.0
     max_drawdown = float(drawdown.min())

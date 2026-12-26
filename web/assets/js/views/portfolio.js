@@ -626,11 +626,47 @@ export async function mount(root, params, ctx) {
     });
   }
 
+  function renderFactorsTab(payload) {
+    const inst = payload.institutional_risk || {};
+    const psr = inst.psr || {};
+    const lw = inst.ledoit_wolf || {};
+    const fm = inst.factor_model || {};
+    const scenarios = fm.scenarios || [];
+    return `
+      <div class="pf-diag-tiles">
+        ${diagnosticTile('概率夏普比率 PSR', isNum(psr.psr_pct) ? `${fmtNum(psr.psr_pct, 1)}%` : '—', isNum(psr.skew) ? `偏度 ${fmtSigned(psr.skew, 2)} · 峰度 ${fmtSigned(psr.excess_kurtosis, 1)}` : 'Bailey & López de Prado')}
+        ${diagnosticTile('Ledoit-Wolf 收缩波动', isNum(lw.lw_vol_pct) ? `${fmtNum(lw.lw_vol_pct, 2)}%` : '—', `${isNum(lw.shrinkage) ? `收缩 δ=${fmtNum(lw.shrinkage, 2)} · ` : ''}EWMA ${isNum(inst.ewma_vol_pct) ? `${fmtNum(inst.ewma_vol_pct, 2)}%` : '—'}`)}
+        ${diagnosticTile('风格解释度 R²', isNum(fm.r_squared) ? `${fmtNum(fm.r_squared, 1)}%` : '—', isNum(fm.idiosyncratic_pct) ? `特质风险占比 ${fmtNum(fm.idiosyncratic_pct, 1)}%` : '六因子 ETF 回归')}
+        ${diagnosticTile('年化因子 Alpha', isNum(fm.alpha_ann_pct) ? fmtSigned(fm.alpha_ann_pct, 2, '%') : '—', isNum(fm.alpha_t_stat) ? `t = ${fmtNum(fm.alpha_t_stat, 2)} · 特质波动 ${fmtNum(fm.idio_vol_pct, 1)}%` : '相对风格组合')}
+      </div>
+      <div class="pf-diag-grid">
+        <section class="pf-diag-block">
+          <header><strong>ETF 风格因子暴露（β）</strong><span>${fm.observations ? `共同交易日 ${fm.observations} 天` : '市场 / 规模 / 价值 / 动量 / 质量 / 久期'}</span></header>
+          ${fm.available ? `<div class="chart" data-pf-factors style="height:242px"></div>` : '<p class="field-hint">风格 ETF 共同历史不足，暂无法回归。</p>'}
+          <p class="pf-diag-note">${esc(fm.note || '采用流动风格 ETF 日收益 OLS 回归识别组合隐含风格敞口。')}</p>
+        </section>
+        <section class="pf-diag-block">
+          <header><strong>监管与历史压力情景映射</strong><span>基于因子 β 线性压力测试 · 非未来预测</span></header>
+          ${scenarios.length ? `<div class="pf-stress-list">${scenarios.map((s) => `
+            <div class="pf-stress-row">
+              <div class="pf-stress-main">
+                <b>${esc(s.name)}</b>
+                <span>${esc(s.shock_desc)}</span>
+                <small class="field-hint">股 ${fmtSigned(s.equity_part, 1, '%')} · 债 ${fmtSigned(s.rate_part, 1, '%')} · 风格 ${fmtSigned(s.style_part, 1, '%')}</small>
+              </div>
+              <div class="pf-stress-value"><strong class="${tone(s.est_impact_pct)}">${fmtSigned(s.est_impact_pct, 1, '%')}</strong><small>估算冲击</small></div>
+            </div>`).join('')}</div>` : '<p class="field-hint">缺少风格回归参数，无法映射压力情景。</p>'}
+          <p class="pf-diag-note">情景冲击按当前组合对标普、长债与风格因子的实证 Beta 线性推演，不含极端流动性枯竭或非线性相关性跃升。</p>
+        </section>
+      </div>`;
+  }
+
   function paintDiagnostic() {
     const body = $('[data-pf-diagnostic-body]', results);
     if (!body || !state.payload) return;
     charts.clear($('[data-pf-corr]', body));
     charts.clear($('[data-pf-rolling]', body));
+    charts.clear($('[data-pf-factors]', body));
     $$('[data-pf-diagnostic-tabs] button', results).forEach((button) => {
       const active = button.dataset.diagnosticTab === state.diagnosticTab;
       button.classList.toggle('active', active);
@@ -641,7 +677,18 @@ export async function mount(root, params, ctx) {
       ? renderDrawdownTab(state.payload)
       : tab === 'contribution'
         ? renderContributionTab(state.payload)
-        : renderRiskTab(state.payload);
+        : tab === 'factors'
+          ? renderFactorsTab(state.payload)
+          : renderRiskTab(state.payload);
+    if (tab === 'factors') {
+      requestAnimationFrame(() => {
+        if (!state.payload || state.diagnosticTab !== 'factors' || !body.isConnected) return;
+        const facEl = $('[data-pf-factors]', body);
+        const factors = state.payload.institutional_risk?.factor_model?.factors || [];
+        if (facEl && factors.length) charts.factorExposureChart(facEl, factors);
+      });
+      return;
+    }
     if (tab !== 'risk') return;
     requestAnimationFrame(() => {
       if (!state.payload || state.diagnosticTab !== 'risk' || !body.isConnected || !body.clientWidth) return;
@@ -679,14 +726,15 @@ export async function mount(root, params, ctx) {
       ['Sharpe', fmtNum(metrics.sharpe, 2), '无风险利率 4%', ''],
       ['超额收益', fmtPp(excess, 2), benchmarkName ? `${esc(benchmarkName)} · 同区间` : '无可比基准', tone(excess)],
     ];
+    const instRisk = payload.institutional_risk || {};
     const riskTiles = [
       ['Sortino', fmtNum(metrics.sortino, 2)],
       ['Calmar', fmtNum(metrics.calmar, 2)],
-      ['日 VaR 95%', fmtPct(metrics.var_95_daily, 2, false)],
-      ['日 CVaR 95%', fmtPct(metrics.cvar_95_daily, 2, false)],
+      ['概率夏普 PSR', isNum(instRisk.psr?.psr_pct) ? `${fmtNum(instRisk.psr.psr_pct, 1)}%` : '—'],
+      ['EWMA 条件波动', isNum(instRisk.ewma_vol_pct) ? `${fmtNum(instRisk.ewma_vol_pct, 2)}%` : '—'],
+      ['日 VaR / CVaR 95%', `${fmtPct(metrics.var_95_daily, 2, false)} / ${fmtPct(metrics.cvar_95_daily, 2, false)}`],
       ['Beta', fmtNum(metrics.beta, 2)],
-      ['跟踪误差', fmtPct(metrics.tracking_error, 2, false)],
-      ['信息比率', fmtNum(metrics.information_ratio, 2)],
+      ['跟踪误差 / 信息比', `${fmtPct(metrics.tracking_error, 2, false)} / ${fmtNum(metrics.information_ratio, 2)}`],
       ['上行 / 下行捕获', `${fmtPct(metrics.upside_capture, 1, false)} / ${fmtPct(metrics.downside_capture, 1, false)}`],
     ];
     results.innerHTML = `
@@ -731,6 +779,7 @@ export async function mount(root, params, ctx) {
           <div class="panel-title">组合诊断 <span class="sub">目标权重构建 · 全区间历史模拟</span></div>
           <div class="panel-actions"><div class="seg" data-pf-diagnostic-tabs role="tablist" aria-label="组合诊断视图">
             <button type="button" role="tab" data-diagnostic-tab="risk" aria-selected="${state.diagnosticTab === 'risk'}" class="${state.diagnosticTab === 'risk' ? 'active' : ''}">风险结构</button>
+            <button type="button" role="tab" data-diagnostic-tab="factors" aria-selected="${state.diagnosticTab === 'factors'}" class="${state.diagnosticTab === 'factors' ? 'active' : ''}">因子与压力情景</button>
             <button type="button" role="tab" data-diagnostic-tab="drawdown" aria-selected="${state.diagnosticTab === 'drawdown'}" class="${state.diagnosticTab === 'drawdown' ? 'active' : ''}">回撤压力</button>
             <button type="button" role="tab" data-diagnostic-tab="contribution" aria-selected="${state.diagnosticTab === 'contribution'}" class="${state.diagnosticTab === 'contribution' ? 'active' : ''}">收益贡献</button>
           </div></div>

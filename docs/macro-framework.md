@@ -6,7 +6,7 @@
 
 | 研究问题 | 先看什么 | 什么会削弱原判断 |
 | --- | --- | --- |
-| 增长与通胀处在哪个象限 | CFNAI 三个月均值、核心 CPI 同比，核对就业与核心 PCE | 最新增长和通胀参考月不同，或修订后分类改变 |
+| 增长与通胀处在哪个象限 | CFNAI 三个月均值、核心 PCE 同比（美联储 2% 锚），并列对照核心 CPI 与 3M 动量方向 | 最新增长和通胀参考月不同，或修订后分类改变 |
 | 短期融资是否在收紧 | SOFR 与 IORB 利差、近 20 期正利差次数、回购成交、准备金和实际收益率 | 单日跳升后迅速回落，准备金和信用分层没有出现共同变化 |
 | 龙头能否以经营现金流覆盖扩张与股东回报 | 七巨头资本开支、自由现金流、股息、回购与长期债务余额 | 财年错位、现金流缺项，或债务增加缺少用途披露 |
 | 指数上涨有多少股票参与 | SPY 与 RSP、行业相关性、成交宽度、VIX 期限结构 | 权重股创新高而等权落后，或信用利差没有跟随波动率下降 |
@@ -54,13 +54,20 @@
 
 美元分解以[广义贸易加权美元指数](https://fred.stlouisfed.org/series/DTWEXBGS)的相邻观测收益率为被解释变量。解释变量为[十年期实际利率](https://fred.stlouisfed.org/series/DFII10)变化（bp）、VIX 与 CPER 的收益率（%）。各列按共同日期计算，以带截距的最小二乘法拟合此前 60 或 120 期，留出最后一期用于分解。
 
-- 当期变动等于常数项、三项系数乘以当期解释变量和残差之和。R² 对应训练区间。
-- 标准化残差使用训练误差标准差 `√(SSE / (N − 4))` 作分母。它未校正当期杠杆值，不能用作显著性检验。模型使用同期观测，只描述共同变动，不推断因果或预测次日汇率。
+- 当期变动等于常数项、三项系数乘以当期解释变量和残差之和。同时报告样本内 R²、调整 R²、各因子回归系数与 t 统计量。
+- 同时给出未校正杠杆的 `residual_scale = e₀ / σ` 与按预测标准误校正的学生化残差 `e₀ / (σ√(1 + h₀))`，其中 `σ = √(SSE / (N − 4))`、`h₀ = x₀ᵀ(XᵀX)⁻¹x₀`。模型使用同期观测，只描述共同变动，不推断因果或预测次日汇率。
 - 样本不足、来源滞后、设计矩阵不满秩或美元训练样本无波动时不输出分解。
 
 ## 数据口径和时间边界
 
-- **周期与流动性**复用原有宏观计算。净流动性代理为 `(WALCL − WDTGAL) / 1000 − RRPONTSYD`，单位为十亿美元。[总资产](https://fred.stlouisfed.org/series/WALCL)、[财政部账户](https://fred.stlouisfed.org/series/WDTGAL) 和[隔夜逆回购](https://fred.stlouisfed.org/series/RRPONTSYD) 只取共同周三。4 期变化遇到缺周时可能超过 28 天。
+- **宏观经济理论与实务分析体系**（`#/macro`，覆盖 56 条官方 FRED 序列与 7 大研究专题）：
+  - **执行层总览（宏观框架与周期）**：五维制度看板（增长与产出缺口 / 通胀结构与粘性 / 劳动力与贝弗里奇 / 货币政策立场 / 金融条件与溢价）与领先–同步–滞后（LCL）传导矩阵，坚持分项证据透明展示、不构造黑箱综合打分；周期象限支持核心 PCE 政策锚 / 核心 CPI 对照与 12M–60M 轨迹窗口切换。
+  - **CBO 产出缺口与贝弗里奇曲线**：产出缺口按 `(GDPC1 / GDPPOT − 1) × 100%` 严格在已公布实际季度交集上计算（剔除 CBO 未来十年预测点）；贝弗里奇曲线追踪月频 `UNRATE × JTSJOR` 轨迹并叠加 CBO 自然失业率 `NROU` 参照线，辅以 `V/U` 比值（`JTSJOL / UNEMPLOY`）与主动离职率（`JTSQUR`）。
+  - **泰勒规则反应函数与债市定价**：并列计算美联储货币政策报告平衡法（Yellen Balanced-Approach：`r* + π + 0.5(π − 2) + 2(u* − u)`）、Taylor (1993) 产出缺口规则（`r* + π + 0.5(π − 2) + 0.5 y_gap`）及惯性平滑规则（`ρ = 0.85`），显式提供 `r* ∈ {0.5%, 1.0%, 1.5%}` 参数敏感性切换，并与 `DGS1 − EFFR` / `DGS2 − EFFR` 债市前段隐含路径对照。
+  - **FOMC 声明深度分析**：并发抓取最近 6 期官方声明，提供五维政策措辞对比（增长 / 就业 / 通胀 / 风险平衡 / 前瞻指引）、相邻两期逐词红绿 Diff（新增/删减词数与改动率）、决议动作与投票提取，以及基于公开固定词典的鹰鸽词频净差追踪。
+  - **美联储通胀三拆解与粘性通胀**：在多周期年化脉冲（3M / 6M / YoY）之外，拆解核心商品（`CUSR0000SACL1E`）、核心服务除能源（`CUSR0000SASLE`）、住房分项（`CUSR0000SAH1`）与亚特兰大联储粘性核心 CPI（`CORESTICKM159SFRBATL`）。
+  - **收益率曲线多时点对比与 Kim-Wright 期限溢价**：8 期限美债截面（3M/1Y/2Y/5Y/7Y/10Y/20Y/30Y）支持 `1W / 1M / 3M / 6M / 1Y / 2Y` 自由叠加与期限变动柱图（bp）；同步拆解美联储理事会 Kim-Wright 10Y 期限溢价（`THREEFYTP10`）与预期短期利率路径（`DGS10 − THREEFYTP10`），叠加联邦债务/赤字占 GDP 财政背景及 NBER 官方衰退期阴影（`USREC`）。
+- **周期、收益率曲线与流动性**采用 5 维度独立衰退观察（Sahm、CFNAIMA3、INDPRO 同比、10Y−3M 利差、HY OAS，保留分项证据不合成概率）。净流动性代理为 `(WALCL − WDTGAL) / 1000 − RRPONTSYD`，单位为十亿美元，拆解 4 周与 13 周精确贡献。[总资产](https://fred.stlouisfed.org/series/WALCL)、[财政部账户](https://fred.stlouisfed.org/series/WDTGAL) 和[隔夜逆回购](https://fred.stlouisfed.org/series/RRPONTSYD) 只取共同周三。4 期/13 期变化遇到缺周时可能超过 28/91 天。
 - **融资压力**按共同日期计算 `100 × (SOFR − IORB)` 基点。[SOFR](https://fred.stlouisfed.org/series/SOFR) 缺失时跳过该日，即使 [IORB](https://fred.stlouisfed.org/series/IORB) 有数值。根据[纽约联储操作说明](https://www.newyorkfed.org/markets/repo-agreement-ops-faq)，从[操作结果](https://markets.newyorkfed.org/api/rp/repo/all/results/last/10.json)筛选已结束的全额分配隔夜正回购。按操作编号去重，按日合计接受金额，保留实际场次。没有结果时留空。
 - **信用分层**采用 ICE BofA 的 [IG](https://fred.stlouisfed.org/series/BAMLC0A0CM)、[HY](https://fred.stlouisfed.org/series/BAMLH0A0HYM2)、[BB](https://fred.stlouisfed.org/series/BAMLH0A1HYBB)、[单 B](https://fred.stlouisfed.org/series/BAMLH0A2HYB)、[CCC 及以下](https://fred.stlouisfed.org/series/BAMLH0A3HYC) OAS，原始百分数乘以 100 转为基点。独立展示各档日期，差值只用交集。
 - **资本开支**按需读取 [SEC Companyfacts](https://www.sec.gov/search-filings/edgar-application-programming-interfaces)，公司编号来自 [SEC 代码表](https://www.sec.gov/files/company_tickers.json)。[资本开支专题](http://127.0.0.1:8000/app#/capital)排除 10-Q 及其修订版中的滚动十二个月数字，按各公司财年末分别展示。经营现金流减资本开支得到自由现金流，再减股息和回购得到回报后现金余量。两财年末相距 330 至 400 天才计算同比。股息和回购任一缺失时不计算合计，现金流非正时不计算以其为分母的比率。资本开支覆盖全部业务，长期债务余额无法直接说明发债用途。

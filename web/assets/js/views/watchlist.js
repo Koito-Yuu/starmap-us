@@ -236,7 +236,7 @@ export async function mount(root, params, ctx) {
     results.innerHTML = `
       ${warnings}
       <div class="watch-summary-grid">
-        ${summaryCard('自选标的', `${summary.count || items.length}`, `${summary.advancers || 0} 涨 · ${summary.decliners || 0} 跌`, `<div class="watch-mini-breadth"><i style="width:${summary.count ? (summary.advancers / summary.count) * 100 : 0}%"></i></div>`)}
+        ${summaryCard('自选标的', `${summary.count || items.length}`, `当日 ${summary.advancers || 0} 涨 · ${summary.decliners || 0} 跌`, `<div class="watch-mini-breadth"><i style="width:${summary.count ? (summary.advancers / summary.count) * 100 : 0}%"></i></div>`)}
         ${summaryCard(`等权自选 · ${RANGE_LABELS[state.range]}`, fmtPct(summary.equal_weight_return), `中位数 1 月 ${fmtPct(summary.median_return_1m)}`)}
         ${summaryCard('站上 200 日均线', summary.breadth_above_ma200 === null || summary.breadth_above_ma200 === undefined ? '—' : `${fmtNum(summary.breadth_above_ma200, 0)}%`, `MA20 ${fmtNum(summary.breadth_above_ma20, 0)}% · MA50 ${fmtNum(summary.breadth_above_ma50, 0)}%`)}
         ${summaryCard('平均相关性', fmtNum(summary.avg_correlation, 2), `离散度 ${fmtNum(summary.dispersion, 2)}% · 自选内部`) }

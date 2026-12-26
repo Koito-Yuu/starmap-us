@@ -15,7 +15,7 @@ from server.config import (
     CACHE_DIR,
     EASTMONEY_HEADERS,
     INDEX_CARDS,
-    MARKET_HOLIDAYS_2026,
+    MARKET_HOLIDAYS,
     MARKET_NAMES,
     MARKET_SUFFIX,
     RANGE_MAP,
@@ -1494,7 +1494,7 @@ def market_status() -> dict[str, Any]:
     now = datetime.now(ET)
     day_key = now.date().isoformat()
     weekday = now.weekday() < 5
-    trading_day = weekday and day_key not in MARKET_HOLIDAYS_2026
+    trading_day = weekday and day_key not in MARKET_HOLIDAYS
     minutes = now.hour * 60 + now.minute
     if trading_day and 9 * 60 + 30 <= minutes < 16 * 60:
         state, label = "open", "盘中"
@@ -1511,7 +1511,7 @@ def market_status() -> dict[str, Any]:
     else:
         for offset in range(1, 15):
             candidate = now.date() + timedelta(days=offset)
-            if candidate.weekday() < 5 and candidate.isoformat() not in MARKET_HOLIDAYS_2026:
+            if candidate.weekday() < 5 and candidate.isoformat() not in MARKET_HOLIDAYS:
                 next_open = datetime.combine(candidate, dtime(9, 30), tzinfo=ET)
                 break
 

@@ -28,15 +28,16 @@ FRED = {
         for key in (
             "CFNAIMA3",
             "CPILFESL",
+            "PCEPILFE",
             "WALCL",
             "WDTGAL",
             "RRPONTSYD",
             "SOFR",
             "IORB",
+            "DFII5",
             "DFII10",
         )
     },
-    "DFII5": ("DFII5", 2),
     "USD/JPY": ("DEXJPUS", 1),
     "VIX": ("VIXCLS", 1),
     "DTWEXBGS": ("DTWEXBGS", 2),
@@ -288,7 +289,14 @@ def _snapshot(data: dict[str, list[Point]], stale: set[str], today: date) -> Poi
             {"d": p["d"], "v": round(p["v"] * scale, 2)} for p in fred._spread_points(series(a), series(b))
         ]
 
-    cycle = fred._cycle_analysis(series("CFNAIMA3"), fred._yoy(series("CPILFESL")))
+    cycle_pce = fred._cycle_analysis(
+        series("CFNAIMA3"), fred._yoy(series("PCEPILFE")), inflation_label="核心 PCE 同比"
+    )
+    cycle_cpi = fred._cycle_analysis(
+        series("CFNAIMA3"), fred._yoy(series("CPILFESL")), inflation_label="核心 CPI 同比"
+    )
+    use_pce = bool(cycle_pce["trail"])
+    cycle = cycle_pce if use_pce else cycle_cpi
     net, _ = fred._liquidity_series(series("WALCL"), series("WDTGAL"), series("RRPONTSYD"), [])
     funding = spread("SOFR", "IORB", 100)
     credit = []
@@ -301,6 +309,7 @@ def _snapshot(data: dict[str, list[Point]], stale: set[str], today: date) -> Poi
                 "as_of": fred._date(items),
                 "value": fred._value(items),
                 "change": fred._delta(items, LAG),
+                "percentile": fred._percentile(items, min_obs=20),
                 "points": items[-BASELINE:],
                 "stale": name in stale if name in RATINGS else bool(stale.intersection(("CCC及以下", "BB"))),
             }
@@ -308,20 +317,31 @@ def _snapshot(data: dict[str, list[Point]], stale: set[str], today: date) -> Poi
     return {
         "markets": research.markets(data, stale, today),
         "dollar": research.dollar_model(data, stale, today),
-        "cycle": {k: cycle[k] for k in ("label", "as_of", "current")},
+        "cycle": {
+            **{k: cycle[k] for k in ("label", "phase", "as_of", "current", "momentum", "inflation_label")},
+            "anchor": "core_pce" if use_pce else "core_cpi",
+            "core_cpi": {k: cycle_cpi[k] for k in ("label", "as_of", "current")},
+        },
         "liquidity": {
             "as_of": fred._date(net), "value": fred._value(net), "change": fred._delta(net, 4),
+            "change_13w": fred._delta(net, 13),
             "start": net[-5]["d"] if len(net) >= 5 else None, "points": net[-52:],
             "bridge": research.liquidity_bridge(data, net),
+            "bridge_13w": research.liquidity_bridge(data, net, 13),
         },
         "funding": {
             "as_of": fred._date(funding),
             "value": fred._value(funding),
             "above": sum(p["v"] > 0 for p in funding[-20:]),
             "sample": min(len(funding), 20),
+            "percentile": fred._percentile(funding, min_obs=10),
             "points": funding[-BASELINE:],
         },
-        "real_rates": {term: fred._last(series(term)) for term in ("DFII5", "DFII10")},
+        "real_rates": {
+            "DFII5": fred._last(series("DFII5")),
+            "DFII10": fred._last(series("DFII10")),
+            "slope_10s5s": fred._last(spread("DFII10", "DFII5")),
+        },
         "credit": credit,
         "lag": LAG,
         "baseline": BASELINE,

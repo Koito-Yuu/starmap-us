@@ -82,17 +82,21 @@ export function macroRows(data) {
   const { cycle, liquidity, repo, funding, credit } = data;
   const highYield = credit.find((r) => r.name === 'HY');
   const positive = funding.sample ? `最近 ${funding.sample} 期有 ${funding.above} 期为正` : '暂无共同观测';
+  const inflTag = cycle.anchor === 'core_pce' ? '核心 PCE' : '核心 CPI';
+  const momentumTag = cycle.momentum?.label && cycle.momentum.label !== '动量样本不足' ? ` · ${cycle.momentum.label}` : '';
+  const cycleIds = cycle.anchor === 'core_pce' ? ['CFNAIMA3', 'PCEPILFE'] : ['CFNAIMA3', 'CPILFESL'];
   const list = [
     ['宏观象限', cycle.as_of ? cycle.label : '—', cycle.current
-      ? `CFNAI ${value(cycle.current.x)} · 核心 CPI ${value(cycle.current.y, '%')}` : '暂无共同月份',
-      cycle.as_of?.slice(0, 7), ['CFNAIMA3', 'CPILFESL'], '#/macro?section=cycle'],
-    ['净流动性', value(liquidity.change, ' B', true, 1), '近 4 期变化 · 十亿美元', liquidity.as_of,
+      ? `CFNAI ${value(cycle.current.x)} · ${inflTag} ${value(cycle.current.y, '%')}${momentumTag}` : '暂无共同月份',
+      cycle.as_of?.slice(0, 7), cycleIds, '#/macro?section=cycle'],
+    ['净流动性', value(liquidity.change, ' B', true, 1), isNum(liquidity.change_13w)
+      ? `4 期变化 · 13 期 ${value(liquidity.change_13w, ' B', true, 1)}` : '近 4 期变化 · 十亿美元', liquidity.as_of,
       ['WALCL', 'WDTGAL', 'RRPONTSYD'], '#/liquidity'],
     ['SOFR − IORB', value(funding.value, ' bp', true, 1), positive, funding.as_of,
       ['SOFR', 'IORB'], '#/liquidity'],
     ['隔夜正回购', value(repo?.v, ' B', false, 3), repo ? `纽约联储 · ${repo.sessions} 场合计` : '等待操作结果',
       repo?.d, ['隔夜回购'], '#/liquidity'],
-    ['高收益债利差', value(highYield?.value, ' bp', false, 0), `近 5 期 ${value(highYield?.change, ' bp', true, 0)}`,
+    ['高收益债利差', value(highYield?.value, ' bp', false, 0), `近 5 期 ${value(highYield?.change, ' bp', true, 0)}${isNum(highYield?.percentile) ? ` · P${fmtNum(highYield.percentile, 0)}` : ''}`,
       highYield?.as_of, ['HY'], '#/signals?section=risk'],
   ];
   return `<div class="macro-rows">${list.map(([name, figure, note, date, ids, href]) =>

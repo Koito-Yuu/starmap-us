@@ -97,6 +97,15 @@ class CreditMetricsTests(unittest.TestCase):
         self.assertEqual(payload["sample"]["observations"], 300)
         self.assertEqual(payload["ig"]["current_bp"], 200.0)
 
+    def test_hy_ig_decompression_and_ratio_use_common_dates(self):
+        payload = _credit_payload(
+            [{"d": "2024-01-01", "v": 1.0}, {"d": "2024-01-02", "v": 1.2}],
+            [{"d": "2024-01-02", "v": 4.2}, {"d": "2024-01-03", "v": 4.5}],
+        )
+        self.assertEqual(payload["hy_ig"]["current_bp"], 300.0)
+        self.assertEqual(payload["hy_ig"]["as_of"], "2024-01-02")
+        self.assertEqual(payload["hy_ig_ratio"], 3.5)
+
 
 class CloseRatioTests(unittest.TestCase):
     def test_ratio_uses_only_common_date_closes(self):
@@ -168,8 +177,26 @@ class RiskSampleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(correlation["available"])
         self.assertEqual(correlation["window"], 21)
         self.assertEqual(correlation["sample"], 6)
+        self.assertLessEqual(correlation["max"], 1.0)
+        self.assertGreaterEqual(correlation["min"], -1.0)
         self.assertNotIn("breadth_trend", correlation)
         self.assertNotIn("宽度走势", correlation["note"])
+
+    def test_correlation_series_averages_unique_pairs_within_unit_bounds(self):
+        start = date(2024, 1, 1)
+        # Perfectly correlated stocks must average exactly 1.0, never 2.0.
+        base = [100 * (1.01 ** (i % 5) * (0.995 ** (i % 3))) for i in range(60)]
+        histories = {
+            f"SYM{k}": [
+                {"t": (start + timedelta(days=i)).isoformat(), "c": round(v * (k + 1), 4)}
+                for i, v in enumerate(base)
+            ]
+            for k in range(6)
+        }
+        result = signals_router._correlation_series(histories, window=21, limit=40)
+        self.assertTrue(result["available"])
+        self.assertAlmostEqual(result["current"], 1.0, places=4)
+        self.assertAlmostEqual(result["max"], 1.0, places=4)
 
     async def test_shared_history_helper_deduplicates_concurrent_disk_cache_reads(self):
         shared = self._shared_payload()
@@ -190,6 +217,31 @@ class RiskSampleTests(unittest.IsolatedAsyncioTestCase):
             files = list(Path(directory).glob("*.json"))
             self.assertEqual(len(files), 1)
             self.assertTrue(files[0].name.startswith("signals_risk-histories_v2_"))
+
+    def test_breadth_trend_skips_ragged_trailing_dates_below_quorum(self):
+        start = date(2024, 1, 1)
+        histories = {}
+        for idx in range(10):
+            bars = [
+                {"t": (start + timedelta(days=d)).isoformat(), "c": 100.0 + d * 0.2 - (idx % 2) * 0.5}
+                for d in range(230)
+            ]
+            # Only 1 out of 10 stocks reports a ragged extra trading day at the tail.
+            if idx == 0:
+                bars.append({"t": (start + timedelta(days=230)).isoformat(), "c": 220.0})
+            histories[f"STK{idx}"] = bars
+
+        trend = signals_router._breadth_trend(histories, short=50, long=200, limit=200)
+        last_expected = (start + timedelta(days=229)).isoformat()
+        ragged_day = (start + timedelta(days=230)).isoformat()
+        self.assertEqual(trend["dates"][-1], last_expected)
+        self.assertNotIn(ragged_day, trend["dates"])
+        for series in trend["series"]:
+            non_null_counts = [
+                c for v, c in zip(series["values"], series["sample_counts"]) if v is not None
+            ]
+            self.assertTrue(non_null_counts)
+            self.assertTrue(all(c >= 6 for c in non_null_counts))
 
 
 if __name__ == "__main__":

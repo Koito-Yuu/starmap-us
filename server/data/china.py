@@ -15,18 +15,17 @@ from typing import Any
 from server.config import BROWSER_UA, CACHE_DIR
 from server.data import fred
 from server.data.cache import JsonCache
-from server.data.http import SSL_CONTEXT, UpstreamError
+from server.data.http import UpstreamError, client_for
 
 logger = logging.getLogger(__name__)
 cache = JsonCache(CACHE_DIR)
+http = client_for("china")
 PUSH2HIS = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
 TENCENT_KLINE = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
 HEADERS = {
     "User-Agent": BROWSER_UA,
     "Referer": "https://quote.eastmoney.com/",
 }
-# 独立连接池：避免宏观 FRED 拥塞时挤占 A 股数据请求。
-_client: Any = None
 START_DATE = "2014-01-01"
 HORIZON = 20
 
@@ -96,34 +95,16 @@ def _closest(points: list[dict[str, Any]], target: str, *, after: bool) -> dict[
     return found
 
 
-def _http() -> Any:
-    global _client
-    if _client is None:
-        import httpx
-
-        _client = httpx.AsyncClient(
-            timeout=httpx.Timeout(25.0, connect=10.0, pool=20.0),
-            follow_redirects=True,
-            limits=httpx.Limits(max_connections=8, max_keepalive_connections=4),
-            headers=HEADERS,
-            verify=SSL_CONTEXT,
-        )
-    return _client
-
-
 async def _tencent_points(code: str, start: str = START_DATE) -> list[dict[str, Any]]:
     """腾讯 K 线单次最多 640 根，按区间向前分页直到覆盖起点。"""
     end = datetime.now().date().isoformat()
     collected: dict[str, float] = {}
     for _ in range(12):
-        response = await _http().get(
+        payload = await http.get_json(
             TENCENT_KLINE,
             params={"param": f"{code},day,{start},{end},640,qfq"},
-            headers={"Referer": "https://gu.qq.com/"},
+            headers={**HEADERS, "Referer": "https://gu.qq.com/"},
         )
-        if response.status_code >= 400:
-            raise UpstreamError(f"腾讯 K 线请求失败：HTTP {response.status_code}")
-        payload = response.json()
         node = ((payload or {}).get("data") or {}).get(code) or {}
         rows = node.get("qfqday") or node.get("day") or []
         if not rows:
@@ -152,7 +133,7 @@ async def _eastmoney_points(secid: str, days: int = 4200) -> list[dict[str, Any]
     last_error: Exception | None = None
     for attempt in range(2):
         try:
-            response = await _http().get(
+            payload = await http.get_json(
                 PUSH2HIS,
                 params={
                     "secid": secid,
@@ -163,10 +144,8 @@ async def _eastmoney_points(secid: str, days: int = 4200) -> list[dict[str, Any]
                     "fields1": "f1,f2,f3,f4,f5,f6",
                     "fields2": "f51,f52,f53,f54,f55,f56",
                 },
+                headers=HEADERS,
             )
-            if response.status_code >= 400:
-                raise UpstreamError(f"东财 K 线请求失败：HTTP {response.status_code}")
-            payload = response.json()
             rows = ((payload or {}).get("data") or {}).get("klines") or []
             if rows:
                 break
@@ -353,11 +332,15 @@ def _average_monthly(
     monthly: dict[str, dict[str, float]], phases: list[dict[str, Any]], kind: str
 ) -> dict[str, float | None]:
     collected: dict[str, list[float]] = {key: [] for key in monthly}
+    seen_months: set[str] = set()
     for phase in phases:
         if phase["kind"] != kind:
             continue
-        for month, value in monthly.get("sh", {}).items():
+        for month in monthly.get("sh", {}):
+            if month in seen_months:
+                continue
             if phase["start"][:7] <= month <= phase["end"][:7]:
+                seen_months.add(month)
                 for key, series in monthly.items():
                     if month in series:
                         collected[key].append(series[month])
@@ -376,10 +359,20 @@ def _post_decision(
     averages: dict[str, float | None] = {}
     counts: dict[str, int] = {}
     for key, points in series.items():
+        if not points:
+            counts[key] = 0
+            averages[key] = None
+            continue
+        first_day = points[0]["d"]
         returns = []
         for decision in decisions:
+            # 仅统计该指数上市/有观测之后的议息决议，避免把上市前决议误映射到基日。
+            if decision < first_day:
+                continue
             start = next((index for index, point in enumerate(points) if point["d"] >= decision), None)
             if start is None or start + horizon >= len(points):
+                continue
+            if (_day(points[start]["d"]) - _day(decision)).days > 14:
                 continue
             base = points[start]["c"]
             if base:
@@ -397,8 +390,10 @@ def _segment_returns(
         returns = {}
         for key, points in series.items():
             start = _closest(points, phase["start"], after=False)
-            end = _closest(points, phase["end"], after=True)
-            if start and end and start["c"]:
+            end = _closest(points, phase["end"], after=True) or _closest(
+                points, phase["end"], after=False
+            )
+            if start and end and start["c"] and end["d"] >= start["d"]:
                 returns[key] = round((end["c"] / start["c"] - 1) * 100, 1)
             else:
                 returns[key] = None
@@ -424,12 +419,44 @@ def _sample_points(points: list[dict[str, Any]], max_points: int = 600) -> list[
     return [points[index] for index in indices]
 
 
+def _sample_aligned(
+    series_map: dict[str, list[dict[str, Any]]],
+    anchor_id: str = "sh",
+    max_points: int = 800,
+    pin_dates: list[str] | None = None,
+) -> dict[str, list[dict[str, Any]]]:
+    """按共享锚点交易日历统一抽样，确保晚上市指数（如科创50）与议息边界精确对齐不断裂。"""
+    anchor = series_map.get(anchor_id) or next((pts for pts in series_map.values() if pts), [])
+    if not anchor:
+        return {key: [] for key in series_map}
+    sampled_anchor = _sample_points(anchor, max_points=max_points)
+    target_dates = {point["d"] for point in sampled_anchor}
+    # 保留每个指数自身的首日与末日（例如科创50基日 2019-12-31），不遗漏起止点。
+    for pts in series_map.values():
+        if pts:
+            target_dates.add(pts[0]["d"])
+            target_dates.add(pts[-1]["d"])
+    # 锚定关键政策决议日与周期边界到最近交易日，消除利率阶梯线与周期阴影带错位。
+    for day in pin_dates or ():
+        before = _closest(anchor, day, after=False)
+        after = _closest(anchor, day, after=True)
+        if before:
+            target_dates.add(before["d"])
+        if after:
+            target_dates.add(after["d"])
+    return {
+        key: [point for point in pts if point["d"] in target_dates]
+        for key, pts in series_map.items()
+    }
+
+
 async def transmission() -> dict[str, Any]:
     async def build() -> dict[str, Any]:
+        policy_years = max(14, datetime.now().year - 2013)
         *hist_rows, upper, lower = await asyncio.gather(
             *(index_history(index) for index in INDEXES),
-            fred.series_external("DFEDTARU"),
-            fred.series_external("DFEDTARL"),
+            fred.series_external("DFEDTARU", years=policy_years),
+            fred.series_external("DFEDTARL", years=policy_years),
         )
         series = {index["id"]: row for index, row in zip(INDEXES, hist_rows)}
         if not any(series.values()):
@@ -458,6 +485,10 @@ async def transmission() -> dict[str, Any]:
             "post_decision_samples": post_decision["samples"],
             "post_decision_horizon": post_decision["horizon"],
         }
+        pin_dates = [step["d"] for step in steps] + [
+            d for phase in phases for d in (phase["start"], phase["end"])
+        ]
+        aligned = _sample_aligned(trimmed, anchor_id="sh", max_points=800, pin_dates=pin_dates)
         return {
             "available": bool(phases and trimmed.get("sh")),
             "as_of": last_date,
@@ -467,7 +498,7 @@ async def transmission() -> dict[str, Any]:
                 {
                     "id": index["id"],
                     "label": index["label"],
-                    "points": _sample_points(trimmed.get(index["id"], [])),
+                    "points": aligned.get(index["id"], []),
                 }
                 for index in INDEXES
             ],
@@ -477,16 +508,16 @@ async def transmission() -> dict[str, Any]:
                 "current": {
                     "lower": round(float(lower[-1]["v"]), 2) if lower else None,
                     "upper": round(float(upper[-1]["v"]), 2) if upper else None,
-                    "mid": round(steps[-1]["v"], 2) if steps else None,
+                    "mid": round(steps[-1]["v"], 3) if steps else None,
                 },
             },
             "stats": stats,
             "segments": _segment_returns(trimmed, phases),
-            "note": "A 股指数为日收盘价；政策利率为目标区间中点。月均为各政策阶段内自然月收益的算术平均；决议后 20 日为政策利率变动日起第 20 个 A 股交易日收益的平均。阶段按利率变动方向自动划分，最后一个阶段延伸至最新观测。",
+            "note": "A 股指数为日收盘价（共享交易日历与议息边界精确对齐）；政策利率为目标区间中点。月均为各政策阶段内自然月收益的算术平均；决议后 20 日仅统计各指数上市后的实际利率变动日。阶段按利率变动方向自动划分，最后一个阶段延伸至最新观测。",
         }
 
     return await cache.get_swr(
-        "china:transmission:v5",
+        "china:transmission:v7",
         1800,
         build,
         persist=True,

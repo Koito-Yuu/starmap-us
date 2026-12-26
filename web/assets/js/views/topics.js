@@ -12,8 +12,8 @@ const amount = (n, signed = false) => isNum(n) ? value(n / 1e8, '', signed, 1) :
 
 function bars(rows, digits, unit) {
   const max = Math.max(...rows.map(([, n]) => Math.abs(n || 0)), .00001);
-  return `<div class="attribution">${rows.map(([label, n]) =>
-    `<div><span>${esc(label)}</span><i><i class="${tone(n)}" style="width:${Math.abs(n || 0) * 50 / max}%;${n < 0 ? 'right' : 'left'}:50%"></i></i>
+  return `<div class="attribution">${rows.map(([label, n, meta = '']) =>
+    `<div><span>${esc(label)}${meta ? `<small class="attr-meta">${esc(meta)}</small>` : ''}</span><i><i class="${tone(n)}" style="width:${Math.abs(n || 0) * 50 / max}%;${n < 0 ? 'right' : 'left'}:50%"></i></i>
        <b>${value(n, unit, true, digits)}</b></div>`).join('')}</div>`;
 }
 
@@ -88,9 +88,9 @@ async function mountCapital(root, params, ctx) {
 
 function creditTable(credit) {
   return `<section class="panel credit-panel">${title('layers', '信用分层', '<small>ICE BofA · OAS · bp</small>')}
-    <div class="table-wrap"><table class="data-table"><thead><tr><th>评级</th><th>最新</th><th>5 期变化</th><th>近 60 期</th><th>观测日</th></tr></thead>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>评级</th><th>最新</th><th>5 期变化</th><th>窗口分位</th><th>近 60 期</th><th>观测日</th></tr></thead>
       <tbody>${credit.map((c) => `<tr><td>${esc(c.name)}</td><td>${value(c.value, '', false, 0)}</td>
-        <td>${value(c.change, '', true, 0)}</td><td><div class="credit-spark"></div></td>
+        <td>${value(c.change, '', true, 0)}</td><td>${isNum(c.percentile) ? `P${fmtNum(c.percentile, 0)}` : '—'}</td><td><div class="credit-spark"></div></td>
         <td>${esc(c.as_of || '—')}${c.stale ? ' · 旧' : ''}</td></tr>`).join('')}</tbody>
     </table></div><p class="reading">各评级独立取样，末行只用共同日期。BB、B 和 CCC 及以下是高收益债的子集。</p></section>`;
 }
@@ -102,10 +102,23 @@ function dollarPanel(el, data, windowSize) {
     return;
   }
   const c = model.contributions;
-  el.innerHTML = `<div class="model-sum"><span>实际变动<b>${fmtPct(model.actual, 3)}</b></span>
-    <span>样本内 R²<b>${fmtNum(model.r2, 3)}</b></span><span>残差 / 标准误<b>${value(model.residual_scale, '×', true)}</b></span></div>
-    ${bars([['10Y 实际利率', c.DFII10], ['VIX', c.VIX], ['铜期货基金', c.CPER], ['截距', c.constant], ['残差', model.residual]], 3, ' pp')}
-    <p class="reading">${esc(data.as_of)} · 广义美元指数。用 ${esc(model.start)} 至 ${esc(model.train_end)} 的 ${windowSize} 个共同变化拟合，代入当期因子。贡献为百分点，残差保留模型没解释的变化。</p>`;
+  const tStats = model.t_stats || {};
+  const tTag = (key) => (isNum(tStats[key]) ? `t=${fmtNum(tStats[key], 2)}` : '');
+  const stud = isNum(model.studentized_residual) ? value(model.studentized_residual, '×', true) : value(model.residual_scale, '×', true);
+  el.innerHTML = `<div class="model-sum model-sum--4">
+    <span>实际变动<b>${fmtPct(model.actual, 3)}</b></span>
+    <span>调整 R² / R²<b>${isNum(model.adj_r2) ? fmtNum(model.adj_r2, 2) : '—'} / ${fmtNum(model.r2, 2)}</b></span>
+    <span>学生化残差<b>${stud}</b></span>
+    <span>回归标准误 σ<b>${isNum(model.sigma) ? fmtNum(model.sigma, 3) + '%' : '—'}</b></span>
+  </div>
+    ${bars([
+      ['10Y 实际利率', c.DFII10, tTag('DFII10')],
+      ['VIX', c.VIX, tTag('VIX')],
+      ['铜期货基金', c.CPER, tTag('CPER')],
+      ['截距', c.constant, tTag('constant')],
+      ['残差', model.residual, isNum(model.leverage) ? `h=${fmtNum(model.leverage, 2)}` : ''],
+    ], 3, ' pp')}
+    <p class="reading">${esc(data.as_of)} · 广义美元指数。用 ${esc(model.start)} 至 ${esc(model.train_end)} 的 ${windowSize} 个共同变化 OLS 拟合；学生化残差已按杠杆值 √(1+h) 校正，t 统计量反映各因子在训练期内的显著性。</p>`;
 }
 
 async function mountLiquidity(root, params, ctx) {
@@ -121,24 +134,22 @@ async function mountLiquidity(root, params, ctx) {
     ${data.stale.length ? `<p class="desk-warn">滞后数据 · ${esc(data.stale.join('、'))}</p>` : ''}
     <div class="desk-grid">
       <section class="panel">${title('activity', '净流动性', `<small>${esc(net.as_of || '—')} · 十亿美元</small>`)}
-        <div class="topic-num">${value(net.value, ' B', false, 1)} <small>近 4 期 ${value(net.change, ' B', true, 1)}</small></div>
+        <div class="topic-num">${value(net.value, ' B', false, 1)} <small>近 4 期 ${value(net.change, ' B', true, 1)}${isNum(net.change_13w) ? ` · 近 13 期 ${value(net.change_13w, ' B', true, 1)}` : ''}</small></div>
         <div class="chart topic-chart" data-net></div></section>
-      <section class="panel">${title('bars', '变化来源', '<small>4 期贡献 · 十亿美元</small>')}
-        ${net.bridge.length ? `${bars(net.bridge.map((r) => [components[r.id], r.contribution]), 2, ' B')}
-          <p class="reading">${esc(net.start)} 至 ${esc(net.as_of)}。总资产增加为正贡献，财政部账户与隔夜逆回购增加为负贡献。三项合计为净流动性代理的变化。</p>`
-          : emptyState('缺少连续样本', '至少需要 5 个共同周三。')}
+      <section class="panel">${title('bars', '变化来源', segments('桥接周期', 'bridge-win', [[4, '4 周'], [13, '13 周']], 4))}
+        <div data-bridge-body></div>
         <a href="#/macro?section=policy" class="topic-link">核对准备金与政策走廊 ${icon('arrowUpRight', 14)}</a></section>
       <section class="panel">${title('bank', '隔夜融资', `<small>${esc(funding.as_of || '—')} · SOFR − IORB</small>`)}
         <div class="topic-num">${value(funding.value, ' bp', true, 1)}
-          <small>${funding.sample ? `近 ${funding.sample} 期有 ${funding.above} 期为正` : '缺少共同观测'}</small></div>
+          <small>${funding.sample ? `近 ${funding.sample} 期有 ${funding.above} 期为正` : '缺少共同观测'}${isNum(funding.percentile) ? ` · 窗口分位 P${fmtNum(funding.percentile, 0)}` : ''}</small></div>
         <div class="chart topic-chart" data-funding></div>
-        <p class="reading">纽约联储隔夜正回购 ${value(repo?.v, ' B', false, 3)} · ${esc(repo?.d || '待发布')}。5Y 实际收益率 ${value(rates.DFII5?.v, '%')} · ${esc(rates.DFII5?.d || '—')}，10Y 实际收益率 ${value(rates.DFII10?.v, '%')} · ${esc(rates.DFII10?.d || '—')}。</p></section>
+        <p class="reading">纽约联储隔夜正回购 ${value(repo?.v, ' B', false, 3)} · ${esc(repo?.d || '待发布')}。5Y 实际收益率 ${value(rates.DFII5?.v, '%')}，10Y 实际收益率 ${value(rates.DFII10?.v, '%')}，10s5s 实际斜率 ${value(rates.slope_10s5s?.v, ' pp', true)}。</p></section>
       <section class="panel">${title('currency', '美元变动分解', segments('训练窗口', 'training', [[60,'60 期'],[120,'120 期']], 60))}
         <div data-dollar></div></section>
       ${creditTable(credit)}
       <section class="panel">${title('globe', '日元与波动')}
         <div class="chart topic-chart" data-carry></div>
-        <p class="reading">美元兑日元近五期变化 · 与 VIX 按日期对齐。日元升值伴随波动率上升时，进一步核对利差与融资压力。</p>
+        <p class="reading">曲线为美元兑日元（USD/JPY）近 5 期变动率（%），按与 VIX 共同交易日对齐。日元显著升值（曲线下行）伴随波动率抬升时，可进一步核对利差与融资压力。</p>
         <a href="#/brief?asset=USD%2FJPY" class="topic-link">查看日元与波动条件 ${icon('arrowUpRight', 14)}</a></section>
     </div>
     <details class="topic-note"><summary>数据口径与模型边界</summary>
@@ -157,5 +168,19 @@ async function mountLiquidity(root, params, ctx) {
   dollarPanel($('[data-dollar]', root), dollar, 60);
   $$('[data-training]', root).forEach((b) => {
     b.onclick = () => { pressed(b); dollarPanel($('[data-dollar]', root), dollar, b.dataset.training); };
+  });
+  const renderBridge = (weeks) => {
+    const host = $('[data-bridge-body]', root);
+    if (!host) return;
+    const rows = Number(weeks) === 13 ? (net.bridge_13w || []) : (net.bridge || []);
+    const change = Number(weeks) === 13 ? net.change_13w : net.change;
+    host.innerHTML = rows.length
+      ? `${bars(rows.map((r) => [components[r.id], r.contribution]), 2, ' B')}
+         <p class="reading">近 ${weeks} 个共同周三（截至 ${esc(net.as_of)}），净变化合计 ${value(change, ' B', true, 1)}。总资产增加为正贡献，财政部账户与隔夜逆回购增加为负贡献。</p>`
+      : emptyState('缺少连续样本', `至少需要 ${Number(weeks) + 1} 个共同周三。`);
+  };
+  renderBridge(4);
+  $$('[data-bridge-win]', root).forEach((b) => {
+    b.onclick = () => { pressed(b); renderBridge(b.dataset.bridgeWin); };
   });
 }

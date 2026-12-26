@@ -16,9 +16,10 @@ import * as watchlist from './views/watchlist.js';
 import * as compare from './views/compare.js';
 import * as portfolio from './views/portfolio.js';
 import * as macro from './views/macro.js';
+import * as stability from './views/stability.js';
 import * as fund from './views/fund.js';
 
-const routes = { chart, brief, capital, liquidity, overview, signals, stock, screener, watchlist, compare, portfolio, macro, fund };
+const routes = { chart, brief, capital, liquidity, overview, signals, stock, screener, watchlist, compare, portfolio, macro, stability, fund };
 const root = document.getElementById('view-root');
 const selectNav = setupNav(go);
 const board = setupQuotes(go);
@@ -41,7 +42,7 @@ function applyTheme(theme) {
     button.title = theme === 'dark' ? '切换为亮色模式' : '切换为暗色模式';
   }
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', theme === 'dark' ? '#101114' : '#ffffff');
+  if (meta) meta.setAttribute('content', theme === 'dark' ? '#0b0e14' : '#f5f7fb');
 }
 
 function parseRoute() {

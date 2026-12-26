@@ -18,11 +18,11 @@ from lxml import html as lxml_html
 
 from server.config import CACHE_DIR, MAG7_CIK, SEC_HEADERS
 from server.data import sec
-from server.data.cache import JsonCache
+from server.data.cache import shared_cache
 from server.data.http import http
 
 logger = logging.getLogger(__name__)
-cache = JsonCache(CACHE_DIR)
+cache = shared_cache(CACHE_DIR)
 ET = ZoneInfo("America/New_York")
 
 COMPANYFACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
@@ -99,6 +99,7 @@ DURATION_ITEMS: dict[str, tuple[str, ...]] = {
     "buybacks": ("PaymentsForRepurchaseOfCommonStock",),
     "depreciation": ("DepreciationDepletionAndAmortization", "DepreciationAmortizationAndAccretionNet"),
     "interest_expense": ("InterestExpense", "InterestExpenseNonoperating"),
+    "sbc": ("ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"),
 }
 
 INSTANT_ITEMS: dict[str, tuple[str, ...]] = {
@@ -106,11 +107,23 @@ INSTANT_ITEMS: dict[str, tuple[str, ...]] = {
         "CashAndCashEquivalentsAtCarryingValue",
         "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
     ),
+    "short_term_investments": (
+        "MarketableSecuritiesCurrent",
+        "ShortTermInvestments",
+        "AvailableForSaleSecuritiesDebtSecuritiesCurrent",
+    ),
     "current_assets": ("AssetsCurrent",),
     "total_assets": ("Assets",),
     "current_liabilities": ("LiabilitiesCurrent",),
     "total_liabilities": ("Liabilities",),
     "long_term_debt": ("LongTermDebtNoncurrent", "LongTermDebt"),
+    "long_term_debt_current": ("LongTermDebtCurrent",),
+    "debt_current_total": ("DebtCurrent",),
+    "short_term_borrowings": ("ShortTermBorrowings",),
+    "commercial_paper": ("CommercialPaper",),
+    "operating_lease_total": ("OperatingLeaseLiability",),
+    "operating_lease_current": ("OperatingLeaseLiabilityCurrent",),
+    "operating_lease_noncurrent": ("OperatingLeaseLiabilityNoncurrent",),
     "equity": (
         "StockholdersEquity",
         "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
@@ -125,6 +138,17 @@ INSTANT_ITEMS: dict[str, tuple[str, ...]] = {
         "AccountsPayableTradeCurrent",
     ),
     "ppe": ("PropertyPlantAndEquipmentNet",),
+    "rpo": ("RevenueRemainingPerformanceObligation",),
+    "deferred_revenue": (
+        "ContractWithCustomerLiabilityCurrent",
+        "ContractWithCustomerLiability",
+        "DeferredRevenueCurrent",
+    ),
+    "debt_mat_y1": ("LongTermDebtMaturitiesRepaymentsOfPrincipalInNextTwelveMonths",),
+    "debt_mat_y2": ("LongTermDebtMaturitiesRepaymentsOfPrincipalInYearTwo",),
+    "debt_mat_y3": ("LongTermDebtMaturitiesRepaymentsOfPrincipalInYearThree",),
+    "debt_mat_y4": ("LongTermDebtMaturitiesRepaymentsOfPrincipalInYearFour",),
+    "debt_mat_y5": ("LongTermDebtMaturitiesRepaymentsOfPrincipalInYearFive",),
     "short_term_debt": ("LongTermDebtCurrent", "DebtCurrent", "ShortTermBorrowings", "CommercialPaper"),
     "shares_outstanding": ("CommonStockSharesOutstanding", "EntityCommonStockSharesOutstanding"),
 }
@@ -153,10 +177,12 @@ def _span_days(start: str, end: str) -> int | None:
 def _compact_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
     if not isinstance(payload, dict):
         return {"entity": None, "tags": {}}
-    gaap = ((payload.get("facts") or {}).get("us-gaap") or {})
+    facts_root = payload.get("facts") or {}
+    gaap = facts_root.get("us-gaap") or {}
+    dei = facts_root.get("dei") or {}
     tags: dict[str, list[list[Any]]] = {}
     for tag, unit in TAG_UNITS.items():
-        node = gaap.get(tag)
+        node = gaap.get(tag) if isinstance(gaap.get(tag), dict) else dei.get(tag)
         if not isinstance(node, dict):
             continue
         values = (node.get("units") or {}).get(unit)
@@ -181,7 +207,7 @@ def _compact_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
 
 
 async def _companyfacts(cik: str) -> dict[str, Any]:
-    key = f"sec:facts:v4:{cik}"
+    key = f"sec:facts:v6:{cik}"
 
     async def factory() -> dict[str, Any]:
         payload = await _sec_json(COMPANYFACTS_URL.format(cik=cik))
@@ -190,8 +216,16 @@ async def _companyfacts(cik: str) -> dict[str, Any]:
     return await cache.get(key, 12 * 3600, factory)
 
 
-def _series(tags: dict[str, list[list[Any]]], candidates: tuple[str, ...], *, min_span: int = 0, max_span: int = 0) -> dict[str, float]:
-    best: dict[str, tuple[tuple[str, int], float]] = {}
+def _series_with_meta(
+    tags: dict[str, list[list[Any]]],
+    candidates: tuple[str, ...],
+    *,
+    min_span: int = 0,
+    max_span: int = 0,
+) -> dict[str, dict[str, Any]]:
+    """Return latest value + tag + Point-in-Time (first_filed, first_val, latest_filed) per period end."""
+    best: dict[str, tuple[tuple[str, int], float, str, str]] = {}
+    earliest: dict[str, tuple[tuple[str, int], float, str]] = {}
     for index, tag in enumerate(candidates):
         for start, end, value, filed, *_ in tags.get(tag, []):
             if min_span:
@@ -205,8 +239,47 @@ def _series(tags: dict[str, list[list[Any]]], candidates: tuple[str, ...], *, mi
             priority = (filed, -index)
             previous = best.get(end)
             if previous is None or priority > previous[0]:
-                best[end] = (priority, value)
-    return {end: value for end, (_, value) in best.items()}
+                best[end] = (priority, value, tag, filed)
+            if filed:
+                early_key = (filed, index)
+                prev_early = earliest.get(end)
+                if prev_early is None or early_key < prev_early[0]:
+                    earliest[end] = (early_key, value, filed)
+    out: dict[str, dict[str, Any]] = {}
+    for end, (_, value, tag, filed) in best.items():
+        early = earliest.get(end)
+        out[end] = {
+            "v": value,
+            "tag": tag,
+            "filed": filed,
+            "first_filed": early[2] if early else filed,
+            "first_v": early[1] if early else value,
+        }
+    return out
+
+
+def _series(tags: dict[str, list[list[Any]]], candidates: tuple[str, ...], *, min_span: int = 0, max_span: int = 0) -> dict[str, float]:
+    meta = _series_with_meta(tags, candidates, min_span=min_span, max_span=max_span)
+    return {end: entry["v"] for end, entry in meta.items()}
+
+
+def _nearest_meta(series: dict[str, dict[str, Any]], keys: list[str], target: str, tolerance: int) -> dict[str, Any] | None:
+    if not keys:
+        return None
+    position = bisect_left(keys, target)
+    best_entry: dict[str, Any] | None = None
+    best_diff = tolerance + 1
+    for index in (position - 1, position):
+        if 0 <= index < len(keys):
+            key = keys[index]
+            try:
+                diff = abs((date.fromisoformat(key) - date.fromisoformat(target)).days)
+            except ValueError:
+                continue
+            if diff < best_diff:
+                best_diff = diff
+                best_entry = series.get(key)
+    return best_entry
 
 
 def _nearest(series: dict[str, float], keys: list[str], target: str, tolerance: int) -> float | None:
@@ -237,32 +310,80 @@ def _build_rows(facts: dict[str, Any], *, quarterly: bool) -> list[dict[str, Any
             key: [item for item in entries if len(item) == 4 or item[4] not in {"10-Q", "10-Q/A"}]
             for key, entries in tags.items()
         }
-    duration: dict[str, dict[str, float]] = {}
+    duration_meta: dict[str, dict[str, dict[str, Any]]] = {}
     for item, candidates in DURATION_ITEMS.items():
-        duration[item] = _series(
+        duration_meta[item] = _series_with_meta(
             tags,
             candidates,
             min_span=55 if quarterly else 300,
             max_span=125 if quarterly else 400,
         )
-    instant: dict[str, dict[str, float]] = {}
+    instant_meta: dict[str, dict[str, dict[str, Any]]] = {}
     for item, candidates in INSTANT_ITEMS.items():
-        instant[item] = _series(tags, candidates)
+        instant_meta[item] = _series_with_meta(tags, candidates)
 
     ends: set[str] = set()
     for item in ("revenue", "net_income", "ocf", "operating_income", "eps_diluted", "capex"):
-        ends.update(duration[item])
-    periods = sorted(ends)[-(8 if quarterly else 6):]
-    duration_keys = {item: sorted(values) for item, values in duration.items()}
-    instant_keys = {item: sorted(values) for item, values in instant.items()}
+        ends.update(duration_meta[item])
+    periods = sorted(ends)[-(20 if quarterly else 7):]
+    duration_keys = {item: sorted(values) for item, values in duration_meta.items()}
+    instant_keys = {item: sorted(values) for item, values in instant_meta.items()}
 
     rows: list[dict[str, Any]] = []
     for end in periods:
         row: dict[str, Any] = {"date": end}
+        filed_dates: list[str] = []
+        first_filed_dates: list[str] = []
+        row_tags: dict[str, str] = {}
+        restated_fields: list[dict[str, Any]] = []
         for item in DURATION_ITEMS:
-            row[item] = _nearest(duration[item], duration_keys[item], end, 7)
+            entry = _nearest_meta(duration_meta[item], duration_keys[item], end, 7)
+            row[item] = entry["v"] if entry else None
+            if entry:
+                if entry.get("filed"):
+                    filed_dates.append(entry["filed"])
+                if entry.get("first_filed"):
+                    first_filed_dates.append(entry["first_filed"])
+                if item in ("revenue", "net_income", "ocf"):
+                    row_tags[item] = entry["tag"]
+                    fv = entry.get("first_v")
+                    lv = entry.get("v")
+                    if (
+                        not quarterly
+                        and entry.get("first_filed")
+                        and entry.get("filed")
+                        and entry["filed"] > entry["first_filed"]
+                        and fv not in (None, 0)
+                        and lv is not None
+                        and abs(lv - fv) / abs(fv) > 0.015
+                    ):
+                        restated_fields.append(
+                            {
+                                "date": end,
+                                "field": item,
+                                "first_filed": entry["first_filed"],
+                                "latest_filed": entry["filed"],
+                                "first_val": round(fv, 2),
+                                "latest_val": round(lv, 2),
+                                "delta_pct": round((lv / fv - 1) * 100, 2),
+                            }
+                        )
+        lt_debt_tag = None
         for item in INSTANT_ITEMS:
-            row[item] = _nearest(instant[item], instant_keys[item], end, 15)
+            entry = _nearest_meta(instant_meta[item], instant_keys[item], end, 15)
+            row[item] = entry["v"] if entry else None
+            if entry:
+                if item == "long_term_debt":
+                    lt_debt_tag = entry["tag"]
+                    row_tags["long_term_debt"] = entry["tag"]
+                elif item in ("cash", "short_term_investments", "total_debt"):
+                    row_tags[item] = entry["tag"]
+
+        row["filed"] = max(filed_dates) if filed_dates else None
+        row["first_filed"] = min(first_filed_dates) if first_filed_dates else row["filed"]
+        row["_tags"] = row_tags
+        if restated_fields:
+            row["_restated"] = restated_fields
 
         if row.get("gross_profit") is None and row.get("revenue") is not None and row.get("cost_of_revenue") is not None:
             row["gross_profit"] = row["revenue"] - row["cost_of_revenue"]
@@ -278,9 +399,75 @@ def _build_rows(facts: dict[str, Any], *, quarterly: bool) -> list[dict[str, Any
             row["fcf"] = row["ocf"] - abs(row["capex"])
         else:
             row["fcf"] = None
+        if row.get("fcf") is not None and row.get("sbc") is not None:
+            row["fcf_ex_sbc"] = row["fcf"] - abs(row["sbc"])
+        else:
+            row["fcf_ex_sbc"] = None
+        if row.get("operating_income") is not None and row.get("depreciation") is not None:
+            row["ebitda"] = row["operating_income"] + abs(row["depreciation"])
+        else:
+            row["ebitda"] = None
+
+        # Precision Debt Accounting: prevent double-counting LongTermDebtCurrent when LongTermDebt already includes it,
+        # and sum non-overlapping short-term components (commercial paper + short-term borrowings + current LT debt).
+        lt_debt = row.get("long_term_debt")
+        ltd_includes_current = lt_debt_tag == "LongTermDebt"
+        dc_total = row.get("debt_current_total")
+        cp = row.get("commercial_paper")
+        stb = row.get("short_term_borrowings")
+        ltdc = row.get("long_term_debt_current")
+        if dc_total is not None and not ltd_includes_current:
+            st_debt_clean = dc_total
+        else:
+            parts = []
+            if cp is not None:
+                parts.append(cp)
+            if stb is not None:
+                parts.append(stb)
+            if ltdc is not None and not ltd_includes_current:
+                parts.append(ltdc)
+            st_debt_clean = sum(parts) if parts else (None if ltd_includes_current else row.get("short_term_debt"))
+        row["short_term_debt"] = st_debt_clean
+        if lt_debt is not None or st_debt_clean is not None:
+            row["total_debt"] = (lt_debt or 0.0) + (st_debt_clean or 0.0)
+        else:
+            row["total_debt"] = None
+
+        # ASC 842 Operating Lease Liabilities
+        ol_tot = row.get("operating_lease_total")
+        ol_c = row.get("operating_lease_current")
+        ol_nc = row.get("operating_lease_noncurrent")
+        if ol_tot is not None:
+            ol_val = ol_tot
+        elif ol_c is not None or ol_nc is not None:
+            ol_val = (ol_c or 0.0) + (ol_nc or 0.0)
+        else:
+            ol_val = None
+        row["operating_lease_liability"] = ol_val
+        if row.get("total_debt") is not None or ol_val is not None:
+            row["total_debt_incl_leases"] = (row.get("total_debt") or 0.0) + (ol_val or 0.0)
+        else:
+            row["total_debt_incl_leases"] = None
+
+        # Cash & Short-Term Marketable Securities (standard EV cash deduction)
+        cash_val = row.get("cash")
+        st_inv = row.get("short_term_investments")
+        if cash_val is not None or st_inv is not None:
+            row["cash_and_st_inv"] = (cash_val or 0.0) + (st_inv or 0.0)
+        else:
+            row["cash_and_st_inv"] = None
+        cash_deduct = row["cash_and_st_inv"] if row.get("cash_and_st_inv") is not None else cash_val
+        if cash_deduct is not None and (row.get("total_debt") is not None or row.get("total_assets") is not None):
+            row["net_debt"] = (row.get("total_debt") or 0.0) - cash_deduct
+        else:
+            row["net_debt"] = None
+        if cash_deduct is not None and (row.get("total_debt_incl_leases") is not None or row.get("total_assets") is not None):
+            row["net_debt_incl_leases"] = (row.get("total_debt_incl_leases") or 0.0) - cash_deduct
+        else:
+            row["net_debt_incl_leases"] = None
 
         for item, value in row.items():
-            if item != "date" and isinstance(value, float):
+            if item not in ("date", "filed", "first_filed", "_tags", "_restated") and isinstance(value, float):
                 row[item] = round(value, 2)
         if any(row.get(item) is not None for item in ("revenue", "net_income", "ocf", "eps_diluted")):
             rows.append(row)
@@ -320,21 +507,34 @@ def _annual_ratios(rows: list[dict[str, Any]], *, days: int = 365) -> list[dict[
         assets = avg("total_assets")
         equity = avg("equity")
         pretax = row.get("pretax_income")
-        tax_rate = (
+        tax_rate_obs = (
             row["tax"] / pretax
             if pretax is not None and pretax > 0 and row.get("tax") is not None
             else None
         )
-        tax_rate = max(0.0, min(0.6, tax_rate)) if tax_rate is not None else None
+        tax_rate = max(0.0, min(0.6, tax_rate_obs)) if tax_rate_obs is not None else None
+        roic_tax_assumed = tax_rate is None
         nopat = (
             row["operating_income"] * (1 - (tax_rate if tax_rate is not None else 0.21))
             if row.get("operating_income") is not None
             else None
         )
         current_liabilities_avg = avg("current_liabilities")
-        invested = (
-            assets - current_liabilities_avg
-            if assets is not None and current_liabilities_avg is not None
+        total_debt_avg = avg("total_debt")
+        cash_avg = avg("cash_and_st_inv") if row.get("cash_and_st_inv") is not None else avg("cash")
+        goodwill_avg = avg("goodwill")
+        # Operating invested capital: Total Debt + Equity - Cash & ST Inv (falls back cleanly for net-cash giants).
+        invested: float | None = None
+        if total_debt_avg is not None and equity is not None:
+            op_ic = total_debt_avg + equity - (cash_avg or 0.0)
+            if op_ic > 0:
+                invested = op_ic
+        if invested is None and assets is not None and current_liabilities_avg is not None:
+            fallback_ic = assets - current_liabilities_avg - (cash_avg or 0.0)
+            invested = fallback_ic if fallback_ic > 0 else (assets - current_liabilities_avg)
+        invested_ex_gw = (
+            (invested - goodwill_avg)
+            if (invested is not None and goodwill_avg is not None and invested - goodwill_avg > 0)
             else None
         )
         dso = row["receivables"] / revenue * days if revenue and row.get("receivables") is not None and revenue > 0 else None
@@ -350,19 +550,30 @@ def _annual_ratios(rows: list[dict[str, Any]], *, days: int = 365) -> list[dict[
             else None
         )
         fcf_margin = _pct(row.get("fcf"), revenue)
+        total_debt_val = row.get("total_debt")
         ratios = {
             "date": row["date"],
             "gross_margin": _pct(row.get("gross_profit"), revenue),
             "operating_margin": _pct(row.get("operating_income"), revenue),
             "net_margin": _pct(net_income, revenue),
             "fcf_margin": fcf_margin,
+            "fcf_ex_sbc_margin": _pct(row.get("fcf_ex_sbc"), revenue),
+            "sbc_to_revenue": _pct(abs(row["sbc"]) if row.get("sbc") is not None else None, revenue),
             "roe": _pct(net_income, equity),
             "roa": _pct(net_income, assets),
             "roic": _pct(nopat, invested) if days == 365 and invested is not None and invested > 0 else None,
+            "roic_ex_goodwill": _pct(nopat, invested_ex_gw) if days == 365 and invested_ex_gw is not None and invested_ex_gw > 0 else None,
+            "roic_tax_assumed": roic_tax_assumed,
+            "_nopat": round(nopat, 2) if nopat is not None else None,
+            "_invested": round(invested, 2) if invested is not None else None,
             "current_ratio": _ratio(row.get("current_assets"), row.get("current_liabilities")),
             "cash_ratio": _ratio(row.get("cash"), row.get("current_liabilities")),
-            "debt_to_equity": _ratio(row.get("total_liabilities"), row.get("equity")),
-            "debt_to_assets": _ratio(row.get("long_term_debt") or row.get("total_liabilities"), row.get("total_assets")),
+            "debt_to_equity": _ratio(total_debt_val, row.get("equity")),
+            "liabilities_to_equity": _ratio(row.get("total_liabilities"), row.get("equity")),
+            "debt_to_assets": _pct(total_debt_val if total_debt_val is not None else row.get("total_liabilities"), row.get("total_assets")),
+            "liabilities_to_assets": _pct(row.get("total_liabilities"), row.get("total_assets")),
+            "rpo_to_revenue": _pct(row.get("rpo"), revenue),
+            "deferred_rev_to_revenue": _pct(row.get("deferred_revenue"), revenue),
             "asset_turnover": _ratio(revenue, assets),
             "ocf_to_ni": _ratio(ocf, net_income) if net_income is not None and net_income > 0 else None,
             "accrual_ratio": _pct((net_income - ocf) if net_income is not None and ocf is not None else None, assets),
@@ -390,6 +601,22 @@ def _annual_ratios(rows: list[dict[str, Any]], *, days: int = 365) -> list[dict[
             ),
         }
         result.append(ratios)
+    # 3-year rolling Incremental ROIC (ΔNOPAT / ΔIC) per Mauboussin capital-allocation framework
+    if days == 365:
+        for idx in range(len(result)):
+            inc = None
+            if idx >= 3:
+                cur_n, old_n = result[idx].get("_nopat"), result[idx - 3].get("_nopat")
+                cur_ic, old_ic = result[idx].get("_invested"), result[idx - 3].get("_invested")
+                if None not in (cur_n, old_n, cur_ic, old_ic) and (cur_ic - old_ic) > 0:
+                    inc = _pct(cur_n - old_n, cur_ic - old_ic)
+            result[idx]["incremental_roic_3y"] = inc
+            result[idx].pop("_nopat", None)
+            result[idx].pop("_invested", None)
+    else:
+        for item in result:
+            item.pop("_nopat", None)
+            item.pop("_invested", None)
     return result
 
 
@@ -738,6 +965,20 @@ async def statements(symbol: str, *, industry: str = "") -> dict[str, Any]:
         trend=trend,
         allocation=allocation,
     )
+    restatements = [entry for row in annual_rows for entry in (row.get("_restated") or [])]
+    latest_row = annual_rows[-1] if annual_rows else {}
+    tag_audit = dict(latest_row.get("_tags") or {})
+    debt_maturity = [
+        {"year": f"Y+{i}", "amount": latest_row.get(f"debt_mat_y{i}")}
+        for i in range(1, 6)
+        if latest_row.get(f"debt_mat_y{i}") is not None
+    ]
+    for row in annual_rows:
+        row.pop("_tags", None)
+        row.pop("_restated", None)
+    for row in quarterly_rows:
+        row.pop("_tags", None)
+        row.pop("_restated", None)
     return {
         "symbol": symbol,
         "cik": cik,
@@ -750,6 +991,9 @@ async def statements(symbol: str, *, industry: str = "") -> dict[str, Any]:
         "trend": trend,
         "capital_allocation": allocation,
         "insights": insights,
+        "restatements": {"count": len(restatements), "items": restatements[-6:]},
+        "debt_maturity": debt_maturity,
+        "tag_audit": tag_audit,
         "message": "" if annual_rows else "companyfacts 中未找到可识别的美国 GAAP 财务科目。",
         "source": "sec_edgar_companyfacts",
         "as_of": datetime.now(ET).isoformat(timespec="seconds"),

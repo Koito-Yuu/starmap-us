@@ -14,12 +14,12 @@ from datetime import datetime
 from typing import Any
 
 from server.config import CACHE_DIR, EASTMONEY_HEADERS, NASDAQ_HEADERS
-from server.data.cache import JsonCache
+from server.data.cache import shared_cache
 from server.data.eastmoney import PUSH2HIS, resolve
 from server.data.http import UpstreamError, http
 
 logger = logging.getLogger(__name__)
-cache = JsonCache(CACHE_DIR)
+cache = shared_cache(CACHE_DIR)
 
 FFLOW_FIELDS = "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61,f62,f63"
 OPTION_RE = re.compile(r"^([A-Z.]{1,6}?)(\d{6})([CP])(\d{8})$")

@@ -22,9 +22,9 @@ SPECIAL_SECURITY_RE = re.compile(
     re.I,
 )
 
-# Nasdaq 对本网络长期返回 403；连续失败后快速熔断，避免每次页面都等超时。
-_BREAKER_LIMIT = 3
-_BREAKER_COOLDOWN = 180.0
+# Nasdaq 对部分网络长期超时/403；连续 2 次失败后快速熔断 5 分钟，避免拖慢个股页。
+_BREAKER_LIMIT = 2
+_BREAKER_COOLDOWN = 300.0
 _breaker = {"failures": 0, "down_until": 0.0}
 
 
@@ -63,8 +63,9 @@ async def _data(path: str, params: dict[str, Any] | None = None) -> Any:
             f"{BASE}/{path}",
             params=params,
             headers=NASDAQ_HEADERS,
+            timeout=3.0,
         )
-    except UpstreamError:
+    except (UpstreamError, asyncio.TimeoutError):
         _note_result(False)
         return None
     _note_result(True)

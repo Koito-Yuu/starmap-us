@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from collections import OrderedDict
 from pathlib import Path
@@ -213,7 +214,7 @@ class JsonCache:
 
     def _write_disk(self, key: str, value: Any, saved_at: float) -> None:
         path = self._path(key)
-        tmp = path.with_suffix(".tmp")
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         payload = {"t": saved_at, "v": value}
         try:
             with tmp.open("w", encoding="utf-8") as fh:
@@ -240,3 +241,16 @@ class JsonCache:
                 path.unlink()
             except OSError:
                 pass
+
+
+_SHARED_CACHES: dict[Path, JsonCache] = {}
+
+
+def shared_cache(directory: Path, *, max_entries: int = 1024) -> JsonCache:
+    """Return a process-wide JsonCache per directory so modules share memory & locks."""
+    resolved = directory.resolve()
+    instance = _SHARED_CACHES.get(resolved)
+    if instance is None:
+        instance = JsonCache(resolved, max_entries=max_entries)
+        _SHARED_CACHES[resolved] = instance
+    return instance

@@ -10,10 +10,25 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.params import Query as QueryParam
 
-from server.data import analysis, eastmoney, edgar, nasdaq, sec
+from server.config import CACHE_DIR
+from server.data import (
+    analysis,
+    eastmoney,
+    edgar,
+    flows,
+    fred,
+    hub,
+    insiders,
+    nasdaq,
+    sec,
+    stock_research,
+)
+from server.data.cache import shared_cache
+from server.data.clock import live_ttl
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/stocks", tags=["stocks"])
+cache = shared_cache(CACHE_DIR)
 ET = ZoneInfo("America/New_York")
 
 
@@ -35,9 +50,9 @@ def _parse_chart_params(raw: str | None) -> dict[str, Any] | None:
     try:
         parsed = json.loads(raw)
     except (TypeError, ValueError) as exc:
-        raise _InvalidIndicatorParams("params 必须是合法的 JSON 对象") from exc
+        raise _InvalidIndicatorParams("params 必须是合法 JSON 对象") from exc
     if not isinstance(parsed, dict):
-        raise _InvalidIndicatorParams("params 必须是合法的 JSON 对象")
+        raise _InvalidIndicatorParams("params 必须是合法 JSON 对象")
     return parsed
 
 
@@ -46,7 +61,7 @@ async def _optional(
     default: Any,
     label: str,
     warnings: list[str],
-    timeout: float = 8.0,
+    timeout: float = 6.0,
 ) -> Any:
     try:
         return await asyncio.wait_for(coro, timeout=timeout)
@@ -72,6 +87,8 @@ def _merge_snapshot(quote: dict[str, Any], snapshot: dict[str, Any] | None) -> N
         "chg_60d",
         "chg_ytd",
         "market_cap",
+        "week52_high",
+        "week52_low",
     ):
         if quote.get(field) is None and snapshot.get(field) is not None:
             quote[field] = snapshot[field]
@@ -94,8 +111,11 @@ def _peer_rows(universe_items: list[dict[str, Any]], industry: str, symbol: str)
     ]
 
 
-def _prepare_chart_payload(payload: dict[str, Any],
-                           params: dict[str, Any] | None = None) -> dict[str, Any]:
+def _prepare_chart_payload(
+    payload: dict[str, Any],
+    params: dict[str, Any] | None = None,
+    spy_bars: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     result = dict(payload)
     warmup_bars = result.pop("warmup_bars", None) or []
     bars = result.get("bars") or []
@@ -109,80 +129,227 @@ def _prepare_chart_payload(payload: dict[str, Any],
             return value[warmup_count:]
         return value
 
-    result["indicators"] = trim(analysis.indicator_series(history, params))
+    result["indicators"] = trim(analysis.indicator_series(history, params, spy_bars=spy_bars))
     result["indicator_params"] = analysis.normalize_indicator_params(params)
     result["warmup_count"] = warmup_count
     return result
 
 
+async def _spy_bars(days: int = 620) -> list[dict[str, Any]]:
+    try:
+        res = await asyncio.wait_for(hub.daily_history("SPY", days, ttl=1800), timeout=4.0)
+        return (res or {}).get("bars") or []
+    except Exception:
+        return []
+
+
+def _cached_rf_10y() -> float:
+    try:
+        macro_cached = fred.cached_overview()
+        if isinstance(macro_cached, dict):
+            val = (macro_cached.get("real_rates") or {}).get("nominal10")
+            if val is not None and 0.5 <= float(val) <= 12.0:
+                return float(val)
+    except Exception:
+        pass
+    return stock_research.DEFAULT_RF_PCT
+
+
+async def _overview_base(symbol: str) -> dict[str, Any]:
+    """Single-wave parallel stock overview builder with SWR caching and fast fallbacks."""
+    key = f"stocks:overview-base:v2:{symbol}"
+
+    async def factory() -> dict[str, Any]:
+        warnings: list[str] = []
+        (
+            quote_res,
+            profile,
+            financials,
+            chart_raw,
+            spy_bars,
+            analyst,
+            dividend,
+            surprises,
+            filings,
+            news,
+            universe_data,
+        ) = await asyncio.gather(
+            _optional(eastmoney.quote(symbol), None, "实时报价", warnings, timeout=6.0),
+            _optional(eastmoney.profile(symbol), None, "公司资料", warnings, timeout=5.0),
+            _optional(eastmoney.financials(symbol), {"annual": [], "quarterly": []}, "财务数据", warnings, timeout=5.5),
+            _optional(
+                eastmoney.candles(symbol, "1Y", warmup=320),
+                {"range": "1Y", "intraday": False, "bars": [], "source": None, "degraded": False, "note": None},
+                "历史行情",
+                warnings,
+                timeout=8.0,
+            ),
+            _spy_bars(620),
+            _optional(nasdaq.analyst(symbol), None, "分析师评级", warnings, timeout=3.5),
+            _optional(nasdaq.dividends(symbol), None, "股息数据", warnings, timeout=3.5),
+            _optional(nasdaq.earnings_surprise(symbol), [], "盈利惊喜", warnings, timeout=3.5),
+            _optional(sec.filings(symbol, limit=12), {"items": []}, "SEC 申报", warnings, timeout=6.0),
+            _optional(eastmoney.stock_news(symbol, limit=10), [], "个股新闻", warnings, timeout=4.5),
+            _optional(eastmoney.universe(3000), {"items": []}, "全市场快照", warnings, timeout=6.0),
+        )
+
+        universe_items = universe_data.get("items") or []
+        by_symbol = {item.get("symbol"): item for item in universe_items if item.get("symbol")}
+        snapshot = by_symbol.get(symbol)
+        quote = dict(quote_res) if isinstance(quote_res, dict) else (dict(snapshot) if snapshot else {})
+        if not quote:
+            bars_fb = (chart_raw or {}).get("bars") or []
+            if not bars_fb:
+                raise eastmoney.SymbolNotFound(f"未找到美股代码 {symbol}")
+            quote = {
+                "symbol": symbol,
+                "name": (profile or {}).get("name_en") or symbol,
+                "price": bars_fb[-1].get("c"),
+                "exchange": "US",
+                "kind": "股票",
+            }
+        quote.setdefault("symbol", symbol)
+        _merge_snapshot(quote, snapshot)
+        if not quote.get("industry") and profile:
+            quote["industry"] = profile.get("industry") or ""
+        bars = (chart_raw or {}).get("bars") or []
+        score = analysis.score_stock(quote, financials, bars, universe_items, dividend=dividend)
+        peers = _peer_rows(universe_items, quote.get("industry") or "", quote["symbol"])
+        return {
+            "symbol": quote["symbol"],
+            "name": quote.get("name"),
+            "quote": quote,
+            "profile": profile,
+            "financials": financials,
+            "analyst": analyst,
+            "dividends": dividend,
+            "earnings_surprise": surprises,
+            "score": score,
+            "peers": peers,
+            "news": news,
+            "filings": filings,
+            "chart_raw": chart_raw or {},
+            "spy_bars": spy_bars,
+            "warnings": warnings,
+            "as_of": datetime.now(ET).isoformat(timespec="seconds"),
+            "sources": ["eastmoney", "sec_edgar", "nasdaq"],
+        }
+
+    return await cache.get_swr(key, live_ttl(60, 600), factory, persist=True, max_stale=1800)
+
+
 @router.get("/{symbol}/overview")
 async def overview(symbol: str, params: str | None = Query(None)) -> dict[str, Any]:
     indicator_params = _parse_chart_params(params)
-    symbol = symbol.strip().upper()[:16]
-    info, quote = await asyncio.gather(
-        asyncio.wait_for(eastmoney.resolve(symbol), timeout=7),
-        asyncio.wait_for(eastmoney.quote(symbol), timeout=7),
-    )
-    warnings: list[str] = []
-    profile, financials, chart, analyst, dividend, surprises, filings, news, universe_data = await asyncio.gather(
-        _optional(eastmoney.profile(symbol), None, "公司资料", warnings, timeout=7),
-        _optional(eastmoney.financials(symbol), {"annual": [], "quarterly": []}, "财务数据", warnings, timeout=7),
-        _optional(
-            eastmoney.candles(symbol, "1Y", warmup=320),
-            {"range": "1Y", "intraday": False, "bars": [], "source": None, "degraded": False, "note": None},
-            "历史行情",
-            warnings,
-            timeout=10,
-        ),
-        _optional(nasdaq.analyst(symbol), None, "分析师评级", warnings, timeout=4),
-        _optional(nasdaq.dividends(symbol), None, "股息数据", warnings, timeout=4),
-        _optional(nasdaq.earnings_surprise(symbol), [], "盈利惊喜", warnings, timeout=4),
-        _optional(sec.filings(symbol, limit=12), {"items": []}, "SEC 申报", warnings, timeout=8),
-        _optional(eastmoney.stock_news(symbol, limit=10), [], "个股新闻", warnings, timeout=6),
-        _optional(eastmoney.universe(3000), {"items": []}, "全市场快照", warnings, timeout=10),
-    )
-    universe_items = universe_data.get("items") or []
-    snapshot = next((item for item in universe_items if item["symbol"] == quote["symbol"]), None)
-    _merge_snapshot(quote, snapshot)
-    if not quote.get("industry") and profile:
-        quote["industry"] = profile.get("industry") or ""
-    bars = (chart or {}).get("bars") or []
-    score = analysis.score_stock(quote, financials, bars, universe_items, dividend=dividend)
-    peers = _peer_rows(universe_items, quote.get("industry") or "", quote["symbol"])
+    code = symbol.strip().upper()[:16]
+    base = await _overview_base(code)
+    chart_raw = base.get("chart_raw") or {}
+    bars = chart_raw.get("bars") or []
     return {
-        "symbol": quote["symbol"],
-        "name": quote.get("name"),
-        "quote": quote,
-        "profile": profile,
-        "financials": financials,
-        "analyst": analyst,
-        "dividends": dividend,
-        "earnings_surprise": surprises,
-        "score": score,
-        "peers": peers,
-        "news": news,
-        "filings": filings,
-        "chart": _prepare_chart_payload(chart or {}, indicator_params),
+        "symbol": base["symbol"],
+        "name": base.get("name"),
+        "quote": base.get("quote") or {},
+        "profile": base.get("profile"),
+        "financials": base.get("financials") or {"annual": [], "quarterly": []},
+        "analyst": base.get("analyst"),
+        "dividends": base.get("dividends"),
+        "earnings_surprise": base.get("earnings_surprise") or [],
+        "score": base.get("score") or {},
+        "peers": base.get("peers") or [],
+        "news": base.get("news") or [],
+        "filings": base.get("filings") or {"items": []},
+        "chart": _prepare_chart_payload(chart_raw, indicator_params, spy_bars=base.get("spy_bars")),
         "indicator_params": analysis.normalize_indicator_params(indicator_params),
         "chart_meta": {
-            "range": (chart or {}).get("range"),
+            "range": chart_raw.get("range"),
             "bars": len(bars),
-            "intraday": (chart or {}).get("intraday"),
+            "intraday": chart_raw.get("intraday"),
         },
-        "warnings": warnings,
-        "as_of": datetime.now(ET).isoformat(timespec="seconds"),
-        "sources": ["eastmoney", "sec_edgar", "nasdaq"],
+        "warnings": base.get("warnings") or [],
+        "as_of": base.get("as_of"),
+        "sources": base.get("sources") or ["eastmoney", "sec_edgar", "nasdaq"],
     }
 
 
+@router.get("/{symbol}/research")
+async def research_framework(symbol: str) -> dict[str, Any]:
+    """Institutional & academic 6-pillar equity research framework (SWR cached)."""
+    code = symbol.strip().upper()[:16]
+    key = f"stocks:research:v3:{code}"
+
+    async def factory() -> dict[str, Any]:
+        warnings: list[str] = []
+        base, hist_res, spy_bars, sec_payload = await asyncio.gather(
+            _overview_base(code),
+            _optional(hub.daily_history(code, 1300, ttl=1800), {"bars": []}, "历史行情", warnings, timeout=8.0),
+            _spy_bars(520),
+            _optional(edgar.statements(code), {"available": False}, "SEC 财报", warnings, timeout=15.0),
+        )
+        quote = base.get("quote") or {}
+        bars = (hist_res or {}).get("bars") or (base.get("chart_raw") or {}).get("bars") or []
+        report = stock_research.build_research(
+            symbol=code,
+            quote=quote,
+            sec_payload=sec_payload,
+            bars=bars,
+            spy_bars=spy_bars,
+            score=base.get("score"),
+            rf_pct=_cached_rf_10y(),
+        )
+        report["warnings"] = warnings
+        report["as_of"] = datetime.now(ET).isoformat(timespec="seconds")
+        return report
+
+    return await cache.get_swr(key, live_ttl(300, 6 * 3600), factory, persist=True, max_stale=24 * 3600)
+
+
+@router.get("/{symbol}/positioning")
+async def positioning(symbol: str) -> dict[str, Any]:
+    """Smart-money & market positioning: Form 4 insiders, Cboe options IV/skew, short interest, capital flow."""
+    code = symbol.strip().upper()[:16]
+    key = f"stocks:positioning:v2:{code}"
+
+    async def factory() -> dict[str, Any]:
+        warnings: list[str] = []
+        quote_res = await _optional(eastmoney.quote(code), {}, "实时报价", warnings, timeout=4.0)
+        price = (quote_res or {}).get("price")
+        insider_res, options_res, short_res, flow_res = await asyncio.gather(
+            _optional(insiders.insider_activity(code, months=12, price=price), None, "内部人交易", warnings, timeout=10.0),
+            _optional(flows.options_snapshot(code), None, "期权隐含波动", warnings, timeout=8.0),
+            _optional(flows.short_interest(code), None, "空头兴趣", warnings, timeout=3.5),
+            _optional(flows.capital_flow(code, limit=60), None, "主力资金流", warnings, timeout=5.0),
+        )
+        return {
+            "symbol": code,
+            "insiders": insider_res,
+            "options": options_res,
+            "short_interest": short_res,
+            "capital_flow": flow_res,
+            "warnings": warnings,
+            "as_of": datetime.now(ET).isoformat(timespec="seconds"),
+        }
+
+    return await cache.get_swr(key, live_ttl(300, 3600), factory, persist=True, max_stale=12 * 3600)
+
+
 @router.get("/{symbol}/chart")
-async def chart(symbol: str, range: str = Query("1Y"),
-                params: str | None = Query(None)) -> dict[str, Any]:
+async def chart(
+    symbol: str,
+    range: str = Query("1Y"),
+    params: str | None = Query(None),
+) -> dict[str, Any]:
     indicator_params = _parse_chart_params(params)
-    payload = await asyncio.wait_for(
-        eastmoney.candles(symbol, range, warmup=320), timeout=12
+    code = symbol.strip().upper()[:16]
+    intraday = range.upper() in {"1D", "5D"}
+    days_for_spy = 1500 if range.upper() in {"3Y", "5Y", "MAX"} else 620
+    if intraday:
+        payload = await asyncio.wait_for(eastmoney.candles(code, range, warmup=320), timeout=12)
+        return _prepare_chart_payload(payload, indicator_params)
+    payload, spy_bars = await asyncio.gather(
+        asyncio.wait_for(eastmoney.candles(code, range, warmup=320), timeout=12),
+        _spy_bars(days_for_spy),
     )
-    return _prepare_chart_payload(payload, indicator_params)
+    return _prepare_chart_payload(payload, indicator_params, spy_bars=spy_bars)
 
 
 @router.get("/{symbol}/financials")
@@ -197,15 +364,14 @@ async def cashflow(symbol: str) -> dict[str, Any]:
 
 @router.get("/{symbol}/statements")
 async def statements(symbol: str) -> dict[str, Any]:
-    symbol = symbol.strip().upper()[:16]
-    quote, profile = await asyncio.gather(
-        _optional(eastmoney.quote(symbol), {}, "实时报价", []),
-        _optional(eastmoney.profile(symbol), None, "公司资料", []),
+    code = symbol.strip().upper()[:16]
+    quote_res, universe_res = await asyncio.gather(
+        _optional(eastmoney.quote(code), {}, "实时报价", [], timeout=4.0),
+        _optional(eastmoney.universe(3000), {"items": []}, "全市场快照", [], timeout=4.0),
     )
-    return await edgar.statements(
-        symbol,
-        industry=(quote or {}).get("industry") or (profile or {}).get("industry") or "",
-    )
+    snap = next((item for item in (universe_res.get("items") or []) if item.get("symbol") == code), None)
+    industry = (quote_res or {}).get("industry") or (snap or {}).get("industry") or ""
+    return await edgar.statements(code, industry=industry)
 
 
 @router.get("/{symbol}/mda")

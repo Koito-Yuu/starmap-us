@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="星图 STARMAP · 集行情、基本面、财报深读、选股、对比、组合与宏观于一体的美股投研终端">
-  <meta name="theme-color" content="#ffffff">
+  <meta name="theme-color" content="#f5f7fb">
   <title>星图 STARMAP · 美股投研终端</title>
   <script>
     (function () {
@@ -13,7 +13,7 @@
         var saved = raw ? JSON.parse(raw) : {};
         var theme = saved.themeUserSet && saved.theme === 'dark' ? 'dark' : 'light';
         document.documentElement.dataset.theme = theme;
-        document.querySelector('meta[name="theme-color"]').setAttribute('content', theme === 'dark' ? '#101114' : '#ffffff');
+        document.querySelector('meta[name="theme-color"]').setAttribute('content', theme === 'dark' ? '#0b0e14' : '#f5f7fb');
       } catch (error) {
         document.documentElement.dataset.theme = 'light';
       }

@@ -149,7 +149,7 @@ function priceWithMAView(points, range, window, name, maName) {
     dates: dates.slice(start),
     series: [
       { name, values: rows.slice(start).map((point) => (isNum(point.v) ? Number(point.v) : null)) },
-      { name: maName, values: average.slice(start).map((point) => point.v) },
+      { name: maName, dashed: true, values: average.slice(start).map((point) => point.v) },
     ],
   };
 }
@@ -182,8 +182,8 @@ function oilView(brent, wti, range) {
     dates,
     series: [
       { name: '布伦特', values: dates.map((day) => (isNum(brentMap.get(day)) ? Number(brentMap.get(day)) : null)) },
-      { name: 'WTI', values: dates.map((day) => (isNum(wtiMap.get(day)) ? Number(wtiMap.get(day)) : null)) },
-      { name: '布伦特 200DMA', values: dates.map((day) => averageMap.get(day) ?? null) },
+      { name: 'WTI', color: cssVar('--plot-teal'), values: dates.map((day) => (isNum(wtiMap.get(day)) ? Number(wtiMap.get(day)) : null)) },
+      { name: '布伦特 200DMA', color: cssVar('--plot-gold'), dashed: true, values: dates.map((day) => averageMap.get(day) ?? null) },
     ],
   };
 }
@@ -380,17 +380,49 @@ export async function mount(root, params, ctx) {
       ).join('')}
     </div>`;
 
-  const creditColumn = (label, item, observations) => `
+  const creditColumn = (label, item, observations, rangeLabel, windowPct) => `
     <div class="credit-column">
       <header><h3>${label}</h3><time>${esc(item.as_of || '—')}</time></header>
       <strong>${bp(item.current_bp)}</strong>
       <dl>
         <div><dt>30 日变化</dt><dd>${signedBp(item.change_30d_bp)}</dd></div>
         <div><dt>90 日变化</dt><dd>${signedBp(item.change_90d_bp)}</dd></div>
-        <div><dt>窗口分位</dt><dd>${pct(item.percentile)}</dd></div>
+        <div><dt>${esc(rangeLabel)}分位</dt><dd>${pct(windowPct)}</dd></div>
         <div><dt>有效观测</dt><dd>${integer(observations)}</dd></div>
       </dl>
     </div>`;
+
+  function windowPercentile(values, current) {
+    const clean = (values || []).filter(isNum).map(Number);
+    if (clean.length < 5 || !isNum(current)) return null;
+    const target = Number(current);
+    return (clean.filter((v) => v <= target).length / clean.length) * 100;
+  }
+
+  function creditSnapshot(payload, range) {
+    const c = payload?.credit || {};
+    const view = creditView(c, range);
+    const igVals = (view.series[0]?.values || []).filter(isNum).map(Number);
+    const hyVals = (view.series[1]?.values || []).filter(isNum).map(Number);
+    const hyIgVals = view.dates
+      .map((_, i) => {
+        const igV = view.series[0]?.values?.[i];
+        const hyV = view.series[1]?.values?.[i];
+        return isNum(igV) && isNum(hyV) ? Number(hyV) - Number(igV) : null;
+      })
+      .filter(isNum);
+    return {
+      view,
+      igCount: igVals.length,
+      hyCount: hyVals.length,
+      igPct: windowPercentile(igVals, c.ig?.current_bp),
+      hyPct: windowPercentile(hyVals, c.hy?.current_bp),
+      hyIgPct: windowPercentile(hyIgVals, c.hy_ig?.current_bp),
+      start: view.dates[0] || c.sample?.start || '—',
+      end: view.dates.at(-1) || c.sample?.end || '—',
+      obs: view.dates.length,
+    };
+  }
 
   function liveSnapshot(payload, vixPayload) {
     const nextStyle = payload?.style?.relative || { dates: [], series: [] };
@@ -416,9 +448,30 @@ export async function mount(root, params, ctx) {
       <button type="button" data-jump="risk"><span>高收益债利差</span><b>${bp(s.nextHy.current_bp)}</b><em>HY · 30 日 ${signedBp(s.nextHy.change_30d_bp)}</em></button>`;
   }
 
-  function creditHtml(payload) {
-    const sample = payload?.credit?.sample || {};
-    return `${creditColumn('投资级债 · IG', payload?.credit?.ig || {}, sample.ig_observations)}${creditColumn('高收益债 · HY', payload?.credit?.hy || {}, sample.hy_observations)}`;
+  function creditHtml(payload, range = currentRange) {
+    const snap = creditSnapshot(payload, range);
+    const rangeLabel = RANGE_LABELS[range] || '区间';
+    const hyIg = payload?.credit?.hy_ig || {};
+    const ratio = payload?.credit?.hy_ig_ratio;
+    const decomp = isNum(hyIg.current_bp)
+      ? `<div class="credit-column credit-column--spread">
+          <header><h3>HY − IG 信用分层</h3><time>${esc(hyIg.as_of || '—')}</time></header>
+          <strong>${bp(hyIg.current_bp)}</strong>
+          <dl>
+            <div><dt>30 日变化</dt><dd>${signedBp(hyIg.change_30d_bp)}</dd></div>
+            <div><dt>90 日变化</dt><dd>${signedBp(hyIg.change_90d_bp)}</dd></div>
+            <div><dt>${esc(rangeLabel)}分位</dt><dd>${pct(snap.hyIgPct)}</dd></div>
+            <div><dt>HY / IG 倍数</dt><dd>${isNum(ratio) ? `${fmtNum(ratio, 2)}x` : '—'}</dd></div>
+          </dl>
+        </div>`
+      : '';
+    return `${creditColumn('投资级债 · IG', payload?.credit?.ig || {}, snap.igCount, rangeLabel, snap.igPct)}${creditColumn('高收益债 · HY', payload?.credit?.hy || {}, snap.hyCount, rangeLabel, snap.hyPct)}${decomp}`;
+  }
+
+  function creditSampleHtml(payload, range = currentRange) {
+    const snap = creditSnapshot(payload, range);
+    return `<span>${esc(RANGE_LABELS[range] || '区间')}样本起止</span><b>${esc(snap.start)} — ${esc(snap.end)}</b>
+      <span>区间观测</span><b>${integer(snap.obs)} 个日期</b>`;
   }
 
   function confirmationHtml(payload, vixPayload) {
@@ -462,13 +515,10 @@ export async function mount(root, params, ctx) {
           </div>
         </section>
         <section class="panel span-4">
-          <div class="panel-head"><div class="panel-title">利差快照 <span class="sub">变化按自然日回溯</span></div></div>
+          <div class="panel-head"><div class="panel-title">利差快照 <span class="sub">分位与观测随区间联动 · 变化按自然日回溯</span></div></div>
           <div class="panel-body tight">
-            <div class="credit-summary" data-live="credit">${creditHtml(data)}</div>
-            <div class="sample-foot">
-              <span>样本起止</span><b>${esc(creditSample.start || '—')} — ${esc(creditSample.end || '—')}</b>
-              <span>合并观测</span><b>${integer(creditSample.observations)} 个日期</b>
-            </div>
+            <div class="credit-summary" data-live="credit">${creditHtml(data, currentRange)}</div>
+            <div class="sample-foot" data-live="credit-sample">${creditSampleHtml(data, currentRange)}</div>
             ${credit.missing?.ig || credit.missing?.hy ? '<div class="signal-note">部分信用序列暂不可用，图表保留缺失日期且不跨缺口连线。</div>' : ''}
           </div>
         </section>
@@ -507,13 +557,13 @@ export async function mount(root, params, ctx) {
           <div class="panel-head"><div class="panel-title">宽度快照与离散度 <span class="sub">当前横截面</span></div></div>
           <div class="panel-body tight">
             <div class="signal-kv">
-              ${kv('上涨 / 下跌 / 平盘', `${integer(breadth.advancers)} / ${integer(breadth.decliners)} / ${integer(breadth.unchanged)}`)}
+              ${kv('上涨 / 下跌 / 平盘', `${integer(breadth.advancers)} / ${integer(breadth.decliners)} / ${integer(breadth.unchanged)}`, isNum(breadth.ad_ratio) ? `涨跌比 ${fmtNum(breadth.ad_ratio, 2)}` : '')}
               ${kv('中位涨跌', signedPct(breadth.median_change), '', valueClass(breadth.median_change))}
-              ${kv('距 52 周高点 ≤5%', pct(breadth.within_5pct_high), `${integer(breadth.off_high_sample)} 个样本`)}
-              ${kv('距 52 周低点 ≤10%', pct(breadth.within_10pct_low), `${integer(breadth.off_low_sample)} 个样本`)}
-              ${kv('52 周新高 / 新低', `${integer(breadth.new_highs)} / ${integer(breadth.new_lows)}`)}
+              ${kv('距 52 周高点 ≤5%', breadth.off_high_sample > 0 ? pct(breadth.within_5pct_high) : '—', breadth.off_high_sample > 0 ? `${integer(breadth.off_high_sample)} 个样本` : '当前快照未含 52 周高低')}
+              ${kv('距 52 周低点 ≤10%', breadth.off_low_sample > 0 ? pct(breadth.within_10pct_low) : '—', breadth.off_low_sample > 0 ? `${integer(breadth.off_low_sample)} 个样本` : '当前快照未含 52 周高低')}
+              ${kv('52 周新高 / 新低', breadth.off_high_sample > 0 || breadth.off_low_sample > 0 ? `${integer(breadth.new_highs)} / ${integer(breadth.new_lows)}` : '—', breadth.off_high_sample > 0 || breadth.off_low_sample > 0 ? (isNum(breadth.nh_nl_pct) ? `净值 ${fmtSigned(breadth.nh_nl_diff, 0)} · 占比 ${pct(breadth.nh_nl_pct)}` : '') : '当前快照未含 52 周高低')}
               ${kv('60 日中位涨跌', signedPct(breadth.median_chg_60d), `${integer(breadth.chg_60d_sample)} 个样本`, valueClass(breadth.median_chg_60d))}
-              ${kv('60 日离散度', isNum(dispersion.std_60d) ? pct(dispersion.std_60d, 2) : '—', `P25 ${signedPct(dispersion.p25_60d)} / P75 ${signedPct(dispersion.p75_60d)}`)}
+              ${kv('60 日离散度 / IQR', `${isNum(dispersion.std_60d) ? pct(dispersion.std_60d, 1) : '—'} / ${isNum(dispersion.iqr_60d) ? pct(dispersion.iqr_60d, 1) : '—'}`, `P25 ${signedPct(dispersion.p25_60d)} / P75 ${signedPct(dispersion.p75_60d)}`)}
               ${kv('横截面样本', integer(breadth.sample))}
             </div>
           </div>
@@ -528,7 +578,7 @@ export async function mount(root, params, ctx) {
           <div class="panel-body tight">
             <div class="chart weight-chart" data-weights></div>
             <div class="chart top10-chart" data-top10></div>
-            <div class="signal-note">科技与通信 ${pct(concentration.tech_weight)} · 防御 ${pct(concentration.defensive_weight)} · 其他 ${pct(concentration.other_weight)} · 前十大 ${pct(concentration.top10_weight)}</div>
+            <div class="signal-note">科技与通信 ${pct(concentration.tech_weight)} · 防御 ${pct(concentration.defensive_weight)} · 其他 ${pct(concentration.other_weight)} · 前十大 ${pct(concentration.top10_weight)}${isNum(concentration.hhi) ? ` · HHI ${fmtNum(concentration.hhi, 0)}` : ''}${isNum(concentration.effective_n) ? ` · 等效持股 ${fmtNum(concentration.effective_n, 1)} 只` : ''}</div>
           </div>
         </section>
 
@@ -554,9 +604,9 @@ export async function mount(root, params, ctx) {
           <div class="panel-body tight valuation-layout">
             <div class="signal-kv valuation-facts">
               ${kv('等权 PE', pe(valuation.equal_weight_pe), '有效正盈利样本中位数')}
-              ${kv('市值加权 PE', pe(valuation.cap_weighted_pe), '仅计入有效正盈利样本')}
-              ${kv('正盈利样本', `${integer(valuation.positive_pe_sample ?? valuation.pe_sample)} 只`)}
-              ${kv('市值覆盖率', pct(valuation.cap_weighted_pe_coverage), '正盈利样本市值 / 全部样本市值')}
+              ${kv('市值加权 PE', pe(valuation.cap_weighted_pe), isNum(valuation.earnings_yield) ? `盈利收益率 E/P ${pct(valuation.earnings_yield, 2)}` : '仅计入有效正盈利样本')}
+              ${kv('E/P − 实际利率', isNum(valuation.ey_minus_real10) ? signedPp(valuation.ey_minus_real10, 2) : '—', isNum(valuation.real_yield_10y) ? `DFII10 ${pct(valuation.real_yield_10y, 2)} · 事后代理` : '等待实际利率')}
+              ${kv('正盈利覆盖率', pct(valuation.cap_weighted_pe_coverage), `${integer(valuation.positive_pe_sample ?? valuation.pe_sample)} 只有效样本`)}
             </div>
             <div class="chart valuation-chart" data-valuation></div>
           </div>
@@ -617,7 +667,8 @@ export async function mount(root, params, ctx) {
           <div class="panel-body tight">
             <div class="chart ratio-chart" data-copper-miners-ratio></div>
             <div class="signal-kv compact-kv">
-              ${kv('当前比值', isNum(commodities.copper_miners_ratio?.value) ? fmtNum(commodities.copper_miners_ratio.value, 3) : '—')}
+              ${kv('COPX / CPER', isNum(commodities.copper_miners_ratio?.value) ? fmtNum(commodities.copper_miners_ratio.value, 3) : '—')}
+              ${kv('金铜比 GLD / CPER', isNum(commodities.gold_copper_ratio?.value) ? fmtNum(commodities.gold_copper_ratio.value, 2) : '—', '避险 / 增长风向')}
               ${kv('CPER 200DMA', signedPct(commodities.copper?.ma200_dev), '铜价相对均线', valueClass(commodities.copper?.ma200_dev))}
               ${kv('COPX 60 日', signedPct((commodities.miners || []).find((item) => item.symbol === 'COPX')?.chg_60d))}
             </div>
@@ -705,7 +756,6 @@ export async function mount(root, params, ctx) {
       digits: 0,
       yMin: 0,
       yMax: 100,
-      areaIndex: 2,
       name: `实际样本 ${integer(payload.sample ?? trend.sample)} 只`,
       marks: [{ value: 50, label: '50%' }],
     })) showEmpty(el, '暂无可用的宽度走势', '所选区间缺少有效样本。');
@@ -746,14 +796,17 @@ export async function mount(root, params, ctx) {
     const styleEl = $('[data-style-relative]', visibleSection);
     if (styleEl && !charts.observationLines(styleEl, relativePerformance(styleRaw, range), {
       name: `${RANGE_LABELS[range]}相对表现`,
-      areaIndex: 0,
     })) showEmpty(styleEl, '暂无风格因子历史行情', '当前区间有效样本不足。');
 
     const energyEl = $('[data-energy]', visibleSection);
     if (energyEl && !charts.observationLines(energyEl, relativePerformance(energyRaw, range), {
       name: `${RANGE_LABELS[range]}相对表现`,
-      areaIndex: 0,
     })) showEmpty(energyEl, '暂无能源板块历史行情', '当前区间有效样本不足。');
+
+    const creditSummaryEl = $('[data-live="credit"]', root);
+    if (creditSummaryEl) creditSummaryEl.innerHTML = creditHtml(data, range);
+    const creditSampleEl = $('[data-live="credit-sample"]', root);
+    if (creditSampleEl) creditSampleEl.innerHTML = creditSampleHtml(data, range);
 
     const creditEl = $('[data-credit]', visibleSection);
     const changeEl = $('[data-credit-change]', visibleSection);
@@ -787,7 +840,7 @@ export async function mount(root, params, ctx) {
 
     const brentEl = $('[data-brent]', visibleSection);
     if (brentEl && !charts.observationLines(brentEl, oilView(brentPoints, wtiPoints, range), {
-      unit: '', digits: 2, name: '美元 / 桶', areaIndex: 0,
+      unit: '', digits: 2, name: '美元 / 桶',
     })) showEmpty(brentEl, '暂无原油数据', '布伦特与 WTI 历史样本不足。');
 
     const oilSpreadEl = $('[data-oil-spread]', visibleSection);
@@ -809,7 +862,7 @@ export async function mount(root, params, ctx) {
     if (breadthState === 'loaded' || (breadthState === 'failed' && !force)) return undefined;
     breadthState = 'loading';
     if (breadthTrendBox) breadthTrendBox.innerHTML = '<div class="signal-loading">正在计算宽度走势…</div>';
-    breadthPromise = api.get('/api/signals/breadth', { signal, timeout: 180000 });
+    breadthPromise = api.get('/api/signals/breadth', { signal, timeout: 180000, force });
     try {
       const payload = await breadthPromise;
       if (!isActive()) return undefined;
@@ -837,7 +890,7 @@ export async function mount(root, params, ctx) {
     if (correlationState === 'loaded' || (correlationState === 'failed' && !force)) return undefined;
     correlationState = 'loading';
     if (correlationBox) correlationBox.innerHTML = '<div class="signal-loading">正在计算当前大市值股票样本相关性…</div>';
-    correlationPromise = api.get('/api/signals/correlation', { signal, timeout: 180000 });
+    correlationPromise = api.get('/api/signals/correlation', { signal, timeout: 180000, force });
     try {
       const payload = await correlationPromise;
       if (!isActive()) return undefined;
@@ -887,7 +940,7 @@ export async function mount(root, params, ctx) {
     if (cashflowState === 'loaded' || (cashflowState === 'failed' && !force)) return undefined;
     cashflowState = 'loading';
     if (cashflowBox) cashflowBox.innerHTML = '<div class="signal-loading">正在读取最近财年头部非金融样本…</div>';
-    cashflowPromise = api.get('/api/signals/cashflow', { signal, timeout: 300000 });
+    cashflowPromise = api.get('/api/signals/cashflow', { signal, timeout: 300000, force });
     try {
       const payload = await cashflowPromise;
       if (!isActive()) return undefined;
@@ -993,7 +1046,9 @@ export async function mount(root, params, ctx) {
       if (focused >= 0) statusEl.children[focused]?.focus({ preventScroll: true });
     }
     const creditEl = $('[data-live="credit"]', root);
-    if (creditEl) creditEl.innerHTML = creditHtml(next);
+    if (creditEl) creditEl.innerHTML = creditHtml(next, currentRange);
+    const creditSampleEl = $('[data-live="credit-sample"]', root);
+    if (creditSampleEl) creditSampleEl.innerHTML = creditSampleHtml(next, currentRange);
     const confirmEl = $('[data-live="confirmation"]', root);
     if (confirmEl) confirmEl.innerHTML = confirmationHtml(next, statusVix);
     if (nextVix) {

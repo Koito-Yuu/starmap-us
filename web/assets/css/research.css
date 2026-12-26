@@ -37,7 +37,7 @@
   border: 0;
   border-radius: 0;
   color: var(--text);
-  background: var(--bg);
+  background: var(--panel);
   line-height: 1.5;
   transition: background-color var(--motion);
 }
@@ -86,11 +86,12 @@
   align-items: center;
   padding: 3px;
   background: var(--panel-2);
-  border-radius: 7px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
 }
 .research-page :is(.macro-range,.macro-mode,.range-switch) button {
-  padding: 5px 12px;
-  font-size: 13px;
+  padding: 5px 11px;
+  font-size: 12.5px;
   font-weight: 500;
   color: var(--text-dim);
   line-height: 1.4;
@@ -98,13 +99,15 @@
   background: transparent;
   border: 0;
   border-radius: 5px;
+  transition: background-color var(--motion) var(--ease-out), color var(--motion) var(--ease-out), box-shadow var(--motion) var(--ease-out), transform var(--motion-fast) var(--ease-out);
 }
 .research-page :is(.macro-range,.macro-mode,.range-switch) button:hover { color: var(--text); }
+.research-page :is(.macro-range,.macro-mode,.range-switch) button:active { transform: scale(0.96); }
 .research-page :is(.macro-range,.macro-mode,.range-switch) button.active {
   color: var(--text);
   background: var(--panel);
   font-weight: 600;
-  box-shadow: 0 1px 3px #12162c17, 0 0 0 1px #12162c06;
+  box-shadow: var(--shadow-pill);
 }
 
 .macro-focus-grid, .macro-grid, .signal-grid {
@@ -115,20 +118,22 @@
 }
 .macro-focus-grid { grid-template-columns: minmax(0, 1.7fr) minmax(310px, 1fr); }
 .signal-grid { grid-template-columns: repeat(12, minmax(0, 1fr)); }
-.signal-grid + .signal-grid, .macro-grid + .fomc-panel { border-top: 1px solid var(--border); }
+.signal-grid + .signal-grid, .macro-grid + .fomc-panel, .fomc-panel + .macro-grid, .macro-focus-grid + .macro-lcl-panel { border-top: 1px solid var(--border); }
 .research-page :is(.macro-panel,.signal-grid > .panel) {
   min-width: 0;
   padding: 20px var(--research-pad);
   margin: 0;
   border: 0;
   border-radius: 0;
+  box-shadow: none;
   background: var(--bg);
 }
 .research-page :is(.macro-grid,.macro-focus-grid) > :nth-child(odd),
 .research-page .signal-grid > :is(.span-7, .span-8, .span-6:nth-child(odd)) { padding-left: 0; }
 .research-page :is(.macro-grid,.macro-focus-grid) > :nth-child(even),
 .research-page .signal-grid > :is(.span-4, .span-5, .span-6:nth-child(even)) { padding-right: 0; }
-.research-page :is(.signal-grid > .span-12,.macro-transmission,.fomc-panel) { padding-inline: 0; }
+.research-page :is(.signal-grid > .span-12,.macro-transmission,.fomc-panel,.macro-lcl-panel) { padding-inline: 0; }
+.vix-term-chips { margin: 0 0 8px; }
 .research-page .panel-head {
   align-items: flex-start;
   gap: 10px;
@@ -159,9 +164,9 @@
 .cycle-readings dt, .credit-column dt { color: var(--text-mute); font-size: 13px; }
 .cycle-readings dd { margin: 3px 0 0; font-size: 19px; font-weight: var(--weight-figure); letter-spacing: -.025em; }
 .cycle-readings > div:first-child dd { color: var(--accent); }
-.macro-watch-list, .credit-summary { display: grid; gap: 16px; }
+.macro-watch-list, .credit-summary { display: grid; gap: 12px; }
 .macro-watch-row, .credit-column { min-width: 0; }
-.macro-watch-row + .macro-watch-row, .credit-column + .credit-column { padding-top: 16px; border-top: 1px solid var(--border); }
+.macro-watch-row + .macro-watch-row, .credit-column + .credit-column { padding-top: 12px; border-top: 1px solid var(--border); }
 .macro-watch-row header, .macro-reading, .credit-column header, .credit-column dl div {
   display: flex;
   gap: 10px;
@@ -170,14 +175,15 @@
 }
 .macro-watch-row h3, .credit-column h3 { font-size: 14px; font-weight: 580; margin: 0; }
 .macro-watch-row time, .credit-column time { color: var(--text-mute); font-size: var(--type-caption); white-space: nowrap; }
-.macro-reading { margin-block: 6px; }
+.macro-reading { margin-block: 5px; }
 .macro-reading strong, .credit-column strong { font-size: var(--type-figure); font-weight: var(--weight-figure); letter-spacing: -.025em; }
-.macro-spark { width: 51%; height: 58px; }
-.macro-watch-row p { color: var(--text-dim); font-size: 13px; margin: 0; }
+.macro-spark { width: 46%; height: 48px; }
+.macro-watch-row p { color: var(--text-dim); font-size: 12.5px; margin: 0; line-height: 1.5; }
 .credit-column strong { display: block; margin: 3px 0 6px; }
 .credit-column dl { margin: 0; display: grid; gap: 3px; }
 .credit-column dd { margin: 0; font-weight: var(--weight-label); }
 .signal-page .signal-kv { gap: 6px 14px; }
+.signal-page .valuation-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 .signal-page .signal-kv .kv b { font-size: 16px; font-weight: var(--weight-figure); letter-spacing: -.01em; overflow-wrap: anywhere; }
 .signal-page .chart-subhead { color: var(--text); margin: 16px 0 6px; }
 .signal-page .credit-primary-chart { height: clamp(275px, 25cqi, 360px); }
@@ -190,18 +196,20 @@
 
 @container research (max-width: 930px) {
   .valuation-layout { grid-template-columns: minmax(0, 1fr); }
+  .signal-page .valuation-facts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .research-page .signal-grid > .panel { grid-column: span 6; }
   .research-page .signal-grid > :is(.span-4,.span-8,.span-12) { grid-column: span 12; padding-inline: 0; }
-  .credit-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .credit-column + .credit-column { padding: 0 0 0 16px; border: 0; border-left: 1px solid var(--border); }
+  .credit-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .credit-column + .credit-column { padding: 0 0 0 14px; border: 0; border-left: 1px solid var(--border); }
   .research-page .macro-focus-grid { grid-template-columns: minmax(0, 1fr); }
   .research-page .macro-focus-grid > .panel { padding-inline: 0; }
-  .macro-watch-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .macro-watch-row + .macro-watch-row { padding: 0 0 0 15px; border: 0; border-left: 1px solid var(--border); }
+  .macro-watch-list { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
+  .macro-watch-row + .macro-watch-row { padding: 12px 0 0; border: 0; border-top: 1px solid var(--border); }
   .macro-watch-row header, .credit-column header { flex-wrap: wrap; gap: 2px 8px; }
   .research-toolbar p span { display: none; }
 }
 @container research (max-width: 740px) {
+  .signal-page .valuation-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .research-page .view-head { align-items: flex-start; margin-bottom: 10px; gap: 8px; }
   .research-page .macro-grid, .macro-watch-list { grid-template-columns: minmax(0, 1fr); }
   .macro-watch-row + .macro-watch-row { padding: 14px 0 0; border: 0; border-top: 1px solid var(--border); }

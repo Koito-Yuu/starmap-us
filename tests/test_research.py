@@ -122,7 +122,28 @@ class AttributionTests(unittest.TestCase):
             self.assertEqual(item["residual"], .5)
             self.assertAlmostEqual(sum(item["contributions"].values()) + item["residual"], item["actual"], places=5)
             self.assertEqual(item["r2"], 1)
+            self.assertEqual(item["adj_r2"], 1)
             self.assertIsNone(item["residual_scale"])
+            self.assertIsNone(item["studentized_residual"])
+            self.assertGreaterEqual(item["leverage"], 0)
+            self.assertIn("DFII10", item["t_stats"])
+            self.assertIn("DFII10", item["betas"])
+        json.dumps(model, allow_nan=False)
+
+    def test_noisy_ols_reports_finite_t_stats_and_studentized_residual(self):
+        noisy = {
+            **self.data,
+            "DTWEXBGS": compounded([
+                0.1 + 0.02 * math.sin(i) + 0.3 * (i % 3 - 1) - 0.05 * (i % 5 - 2) + ((i % 7) - 3) * 0.04
+                for i in range(130)
+            ]),
+        }
+        model = research.dollar_model(noisy, set(), self.today)
+        w60 = model["windows"]["60"]
+        self.assertLess(w60["adj_r2"], w60["r2"])
+        self.assertIsNotNone(w60["studentized_residual"])
+        self.assertLess(abs(w60["studentized_residual"]), abs(w60["residual_scale"]))
+        self.assertIsNotNone(w60["t_stats"]["VIX"])
         json.dumps(model, allow_nan=False)
 
     def test_stale_missing_collinear_and_constant_data_suspend_model(self):

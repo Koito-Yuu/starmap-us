@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 
 from server.config import MACRO_SERIES
-from server.data import brief, china, fomc, fred, releases
+from server.data import brief, china, fomc, fred, official, releases
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/macro", tags=["macro"])
@@ -28,9 +28,10 @@ async def macro_series(series_id: str, years: int = Query(10, ge=1, le=12)) -> d
     series_id = series_id.upper()
     if series_id not in MACRO_SERIES:
         raise HTTPException(status_code=404, detail="未收录该宏观序列")
-    # Reuse the full-resolution overview cache for the ten-year policy view.
+    # Reuse the full-resolution overview cache when it covers the requested window.
     meta = MACRO_SERIES[series_id]
-    window = fred.CURVE_WINDOW_YEARS if meta["overview"] else years
+    overview_years = fred.overview_window(series_id)
+    window = overview_years if meta["overview"] and years <= overview_years else years
     points = await fred.series_raw(series_id, window)
     return {"id": series_id, **meta, "points": fred._window(points, years, max_points=len(points))}
 
@@ -39,7 +40,7 @@ async def macro_series(series_id: str, years: int = Query(10, ge=1, le=12)) -> d
 async def overview() -> dict[str, Any]:
     async def load_fomc() -> dict[str, Any]:
         try:
-            return await asyncio.wait_for(fomc.briefing(), timeout=12)
+            return await asyncio.wait_for(fomc.briefing(), timeout=18)
         except Exception as exc:
             logger.warning("FOMC briefing unavailable: %s", exc)
             return {
@@ -62,9 +63,15 @@ async def overview() -> dict[str, Any]:
             cached["_cache"] = {**(cached.get("_cache") or {}), "degraded": True}
             return cached
 
-    macro, fed = await asyncio.gather(load_macro(), load_fomc())
+    macro, fed, ebp, ofr = await asyncio.gather(
+        load_macro(),
+        load_fomc(),
+        official.fed_ebp(15),
+        official.ofr_fsi(10),
+    )
     fed["policy"] = macro.get("policy") or {}
     macro["fomc"] = fed
+    macro["official_feeds"] = {"ebp": ebp, "ofr_fsi": ofr}
     return macro
 
 

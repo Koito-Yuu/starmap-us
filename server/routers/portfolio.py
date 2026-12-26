@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Request
 
-from server.data import analysis, eastmoney
+from server.data import analysis, eastmoney, hub, portfolio_risk
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
@@ -87,11 +87,17 @@ def _parse_backtest_request(payload: Any) -> dict[str, Any]:
     except ValueError as exc:
         raise _bad_request(str(exc)) from exc
 
+    raw_cost = payload.get("cost_bps", 0)
+    cost_bps = 0.0
+    if isinstance(raw_cost, (int, float)) and not isinstance(raw_cost, bool) and math.isfinite(float(raw_cost)):
+        cost_bps = max(0.0, min(50.0, float(raw_cost)))
+
     return {
         "holdings": normalized,
         "range": range_name,
         "rebalance": rebalance,
         "benchmark": benchmark,
+        "cost_bps": cost_bps,
     }
 
 
@@ -214,5 +220,80 @@ async def backtest(request: Request) -> dict[str, Any]:
     benchmark_used = bool(result.get("performance", {}).get("benchmark"))
     result["benchmark_source"] = benchmark_data["source"] if benchmark_used else None
     result["benchmark_price_basis"] = benchmark_data["price_basis"] if benchmark_used else None
-    result["ex_fees"] = True
+    cost_bps = params["cost_bps"]
+    result["cost_bps"] = cost_bps
+    result["ex_fees"] = cost_bps <= 0
+
+    # Institutional Buy-Side Risk Augmentation (PSR, EWMA vol, Ledoit-Wolf shrinkage, ETF Factor Regression & Fed Stress Scenarios)
+    if not result.get("empty"):
+        perf = result.get("performance") or {}
+        p_dates = perf.get("dates") or []
+        p_curve = perf.get("portfolio") or []
+        p_rets = [
+            (p_curve[i] / p_curve[i - 1] - 1.0)
+            for i in range(1, len(p_curve))
+            if p_curve[i - 1] and p_curve[i]
+        ]
+        p_ret_dates = p_dates[1:]
+        psr = portfolio_risk.probabilistic_sharpe_ratio(p_rets)
+        ewma_vol = portfolio_risk.ewma_volatility(p_rets)
+        # Ledoit-Wolf shrinkage on aligned holding returns
+        import numpy as np
+        sym_maps = {}
+        for item in holdings:
+            s = item["symbol"]
+            b_list = (bars_map.get(s) or {}).get("bars") or []
+            c_map = {str(b["t"])[:10]: float(b["c"]) for b in b_list if b.get("t") and b.get("c")}
+            sym_maps[s] = c_map
+        lw_rows = []
+        for i in range(1, len(p_dates)):
+            d0, d1 = str(p_dates[i - 1])[:10], str(p_dates[i])[:10]
+            row_r = []
+            ok = True
+            for item in holdings:
+                cm = sym_maps[item["symbol"]]
+                c0, c1 = cm.get(d0), cm.get(d1)
+                if not c0 or not c1 or c0 <= 0:
+                    ok = False
+                    break
+                row_r.append(c1 / c0 - 1.0)
+            if ok:
+                lw_rows.append(row_r)
+        weights_arr = np.array([item["normalized"] for item in holdings], dtype=float)
+        lw_risk = (
+            portfolio_risk.ledoit_wolf_risk(np.array(lw_rows, dtype=float), weights_arr)
+            if len(lw_rows) >= 25 and len(holdings) >= 2
+            else {"available": False, "lw_vol_pct": None, "shrinkage": None}
+        )
+        factor_bars: dict[str, list[dict[str, Any]]] = {}
+        if benchmark_used and len(p_rets) >= 35:
+            factor_days = 1300 if range_name == "5Y" else (780 if range_name == "3Y" else 300)
+            if benchmark_symbol == "SPY":
+                factor_bars["SPY"] = benchmark_bars
+            needed = [s for s in portfolio_risk.FACTOR_ETFS if s not in factor_bars]
+
+            async def one_factor(sym: str) -> tuple[str, list[dict[str, Any]]]:
+                try:
+                    res = await asyncio.wait_for(hub.daily_history(sym, factor_days, ttl=3600), timeout=5.0)
+                    return sym, (res or {}).get("bars") or []
+                except Exception:
+                    return sym, []
+
+            factor_bars.update(dict(await asyncio.gather(*(one_factor(s) for s in needed))))
+        factor_model = portfolio_risk.etf_factor_regression(p_ret_dates, p_rets, factor_bars)
+
+        total_turnover = float((result.get("summary") or {}).get("total_turnover") or 0.0)
+        fee_drag_pct = round(total_turnover * cost_bps / 10000.0, 3) if cost_bps > 0 else 0.0
+        raw_ret = (result.get("metrics") or {}).get("total_return")
+        net_ret = round(float(raw_ret) - fee_drag_pct, 2) if (raw_ret is not None and cost_bps > 0) else raw_ret
+
+        result["institutional_risk"] = {
+            "psr": psr,
+            "ewma_vol_pct": ewma_vol,
+            "ledoit_wolf": lw_risk,
+            "factor_model": factor_model,
+            "cost_bps": cost_bps,
+            "fee_drag_pct": fee_drag_pct,
+            "net_total_return": net_ret,
+        }
     return result

@@ -38,6 +38,104 @@ export function average(bars, n) {
   });
 }
 
+export function ema(bars, n) {
+  if (!bars.length || n < 1) return [];
+  const k = 2 / (n + 1);
+  const out = new Array(bars.length).fill(null);
+  let sum = 0;
+  let prev = null;
+  for (let i = 0; i < bars.length; i += 1) {
+    const val = Number(bars[i].c);
+    if (!Number.isFinite(val)) { prev = null; sum = 0; continue; }
+    if (prev === null) {
+      sum += val;
+      if (i >= n - 1) {
+        prev = sum / n;
+        out[i] = prev;
+      }
+    } else {
+      prev = prev + k * (val - prev);
+      out[i] = prev;
+    }
+  }
+  return out;
+}
+
+export function bollinger(bars, n = 20, mult = 2) {
+  const mid = average(bars, n);
+  const upper = new Array(bars.length).fill(null);
+  const lower = new Array(bars.length).fill(null);
+  for (let i = n - 1; i < bars.length; i += 1) {
+    const m = mid[i];
+    if (m === null) continue;
+    let sq = 0;
+    for (let j = i - n + 1; j <= i; j += 1) {
+      const diff = Number(bars[j].c) - m;
+      sq += diff * diff;
+    }
+    const sd = Math.sqrt(sq / n);
+    upper[i] = m + mult * sd;
+    lower[i] = m - mult * sd;
+  }
+  return { mid, upper, lower };
+}
+
+export function rsiSeries(bars, n = 14) {
+  const out = new Array(bars.length).fill(null);
+  if (bars.length <= n) return out;
+  let avgGain = 0;
+  let avgLoss = 0;
+  for (let i = 1; i < bars.length; i += 1) {
+    const diff = Number(bars[i].c) - Number(bars[i - 1].c);
+    const gain = diff > 0 ? diff : 0;
+    const loss = diff < 0 ? -diff : 0;
+    if (i <= n) {
+      avgGain += gain;
+      avgLoss += loss;
+      if (i === n) {
+        avgGain /= n;
+        avgLoss /= n;
+        out[i] = avgLoss === 0 ? (avgGain === 0 ? 50 : 100) : 100 - 100 / (1 + avgGain / avgLoss);
+      }
+    } else {
+      avgGain = (avgGain * (n - 1) + gain) / n;
+      avgLoss = (avgLoss * (n - 1) + loss) / n;
+      out[i] = avgLoss === 0 ? (avgGain === 0 ? 50 : 100) : 100 - 100 / (1 + avgGain / avgLoss);
+    }
+  }
+  return out;
+}
+
+export function macdSeries(bars, fast = 12, slow = 26, signal = 9) {
+  const fastEma = ema(bars, fast);
+  const slowEma = ema(bars, slow);
+  const dif = bars.map((_, i) => (fastEma[i] !== null && slowEma[i] !== null ? fastEma[i] - slowEma[i] : null));
+  const dea = new Array(bars.length).fill(null);
+  const hist = new Array(bars.length).fill(null);
+  const k = 2 / (signal + 1);
+  let seed = 0;
+  let count = 0;
+  let prev = null;
+  for (let i = 0; i < dif.length; i += 1) {
+    const v = dif[i];
+    if (v === null) continue;
+    if (prev === null) {
+      seed += v;
+      count += 1;
+      if (count === signal) {
+        prev = seed / signal;
+        dea[i] = prev;
+        hist[i] = 2 * (v - prev);
+      }
+    } else {
+      prev = prev + k * (v - prev);
+      dea[i] = prev;
+      hist[i] = 2 * (v - prev);
+    }
+  }
+  return { dif, dea, hist };
+}
+
 export function rangeStart(bars, months) {
   if (!months || !bars.length) return 0;
   const end = new Date(bars.at(-1).t + 'T00:00:00Z');

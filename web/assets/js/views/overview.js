@@ -76,6 +76,13 @@ function moverRows(items, kind) {
     .join('');
 }
 
+const MACRO_ROUTE_MAP = {
+  VIXCLS: '#/signals?section=vix',
+  DGS10: '#/macro?section=rates',
+  T10Y2Y: '#/macro?section=rates',
+  FEDFUNDS: '#/macro?section=policy',
+};
+
 function breadthBlock(data) {
   const breadth = data.breadth || {};
   if (breadth.up_ratio === null || breadth.up_ratio === undefined || !breadth.sample) {
@@ -86,46 +93,59 @@ function breadthBlock(data) {
   const unchanged = (breadth.unchanged / total) * 100;
   const decline = (breadth.decliners / total) * 100;
   return `
-    <div class="chart" data-breadth style="height:132px;margin-top:-10px"></div>
+    <div class="chart structure-gauge" data-breadth></div>
     <div class="breadth-stats">
-      <div class="breadth-stat"><div class="b-val pos">${fmtInt(breadth.advancers)}</div><div class="b-label">上涨</div></div>
-      <div class="breadth-stat"><div class="b-val flat">${fmtInt(breadth.unchanged)}</div><div class="b-label">平盘</div></div>
-      <div class="breadth-stat"><div class="b-val neg">${fmtInt(breadth.decliners)}</div><div class="b-label">下跌</div></div>
+      <div class="breadth-stat"><div class="b-val pos">${fmtInt(breadth.advancers)}</div><div class="b-label">上涨 · ${advance.toFixed(1)}%</div></div>
+      <div class="breadth-stat"><div class="b-val flat">${fmtInt(breadth.unchanged)}</div><div class="b-label">平盘 · ${unchanged.toFixed(1)}%</div></div>
+      <div class="breadth-stat"><div class="b-val neg">${fmtInt(breadth.decliners)}</div><div class="b-label">下跌 · ${decline.toFixed(1)}%</div></div>
     </div>
-    <div class="breadth-split">
+    <div class="breadth-split" role="img" aria-label="涨跌家数分布">
       <span class="adv" style="width:${advance}%"></span>
       <span class="unc" style="width:${unchanged}%"></span>
       <span class="dec" style="width:${decline}%"></span>
     </div>
-    <div class="breadth-legend">
-      <span>上涨 ${advance.toFixed(1)}%</span>
-      <span>中位涨跌 ${fmtPct(breadth.median_change)}</span>
-      <span>下跌 ${decline.toFixed(1)}%</span>
-    </div>
-    <div class="sector-foot"><span>样本 ${fmtInt(breadth.sample)} 只普通股</span><span>上涨占比 ${fmtNum(breadth.up_ratio, 1)}%</span></div>`;
+    <dl class="breadth-summary">
+      <div><dt>中位涨跌</dt><dd class="${tone(breadth.median_change)}">${fmtPct(breadth.median_change)}</dd></div>
+      <div><dt>平均涨跌</dt><dd class="${tone(breadth.avg_change)}">${fmtPct(breadth.avg_change)}</dd></div>
+      <div><dt>有效普通股</dt><dd>${fmtInt(breadth.sample)} 只</dd></div>
+    </dl>`;
 }
 
-function sectorRows(sectors) {
+function sectorRows(sectors, metric = 'change_pct') {
   if (!sectors?.length) {
     return ui.emptyState('板块数据暂不可用', 'SPDR 行业 ETF 行情暂未返回。');
   }
-  const maxAbs = Math.max(...sectors.map((item) => Math.abs(Number(item.change_pct) || 0)), 0.5);
+  const sorted = [...sectors]
+    .filter((item) => isNum(item[metric]) || isNum(item.change_pct))
+    .sort((a, b) => (Number(b[metric] ?? -999) - Number(a[metric] ?? -999)));
+  if (!sorted.length) {
+    return ui.emptyState('暂无该周期板块数据', '所选周期暂无有效行业 ETF 收益。');
+  }
+  const maxAbs = Math.max(...sorted.map((item) => Math.abs(Number(item[metric]) || 0)), 0.5);
+  const subMetric = metric === 'change_pct' ? 'chg_ytd' : 'change_pct';
+  const subLabel = metric === 'change_pct' ? '年内' : '当日';
   return `
-    <div class="sector-list">
-      ${sectors
+    <div class="sector-list sector-list--diverging">
+      ${sorted
         .map((item) => {
-          const change = item.change_pct;
-          const width = isNum(change) && change !== 0 ? Math.max(2, Math.abs(change) / maxAbs * 100) : 0;
+          const val = item[metric];
+          const numVal = Number(val) || 0;
+          const halfPct = isNum(val) && numVal !== 0 ? Math.max(2, Math.min(50, (Math.abs(numVal) / maxAbs) * 50)) : 0;
+          const barStyle = numVal >= 0 ? `left:50%;width:${halfPct}%` : `left:${50 - halfPct}%;width:${halfPct}%`;
           return `
-            <div class="sector-row" role="link" tabindex="0" data-symbol="${esc(item.symbol)}" title="查看 ${esc(item.etf_name || item.symbol)} 行情">
-              <div class="sector-name">${esc(item.name)}<small>${esc(item.symbol)}</small></div>
-              <div class="sector-track"><div class="sector-fill ${change >= 0 ? 'pos' : 'neg'}" style="width:${width}%"></div></div>
-              <div class="sector-pct ${tone(change)}">${fmtPct(change)}</div>
+            <div class="sector-row sector-row--wide" role="link" tabindex="0" data-symbol="${esc(item.symbol)}" title="查看 ${esc(item.etf_name || item.symbol)} 行情">
+              <div class="sector-name"><b>${esc(item.name)}</b><small>${esc(item.symbol)}</small></div>
+              <div class="sector-track sector-track--div"><i class="sector-zero"></i><div class="sector-fill ${numVal >= 0 ? 'pos' : 'neg'}" style="${barStyle}"></div></div>
+              <div class="sector-pct ${tone(val)}">${fmtPct(val)}</div>
+              <div class="sector-sub">${subLabel} <b class="${tone(item[subMetric])}">${fmtPct(item[subMetric])}</b></div>
             </div>`;
         })
         .join('')}
     </div>
-    <div class="sector-foot"><span>领涨 ${esc(sectors[0]?.name || '—')}</span><span>领跌 ${esc(sectors[sectors.length - 1]?.name || '—')}</span></div>`;
+    <div class="sector-foot">
+      <span>领涨 <b class="pos">${esc(sorted[0]?.name || '—')}</b> (${fmtPct(sorted[0]?.[metric])})</span>
+      <span>领跌 <b class="neg">${esc(sorted[sorted.length - 1]?.name || '—')}</b> (${fmtPct(sorted[sorted.length - 1]?.[metric])})</span>
+    </div>`;
 }
 
 function macroMini(cards) {
@@ -138,12 +158,16 @@ function macroMini(cards) {
       const delta = item.delta;
       return `
         <button class="macro-mini" type="button" data-macro="${esc(item.id)}" style="text-align:left">
-          <div class="m-label">${esc(item.label)}</div>
+          <div class="m-head"><span class="m-label">${esc(item.label)}</span><time>${esc(item.as_of ? item.as_of.slice(5) : '—')}</time></div>
           <div class="m-value">${fmtNum(item.value, decimals)}<small>${esc(item.unit || '')}</small></div>
           <div class="m-delta">${esc(item.delta_label || '较前值')} <b class="${tone(delta)}">${delta !== null && delta !== undefined ? `${delta > 0 ? '+' : ''}${fmtNum(delta, decimals)}${item.unit || ''}` : '—'}</b></div>
         </button>`;
     })
-    .join('')}</div>`;
+    .join('')}</div>
+    <div class="structure-links">
+      <a href="#/macro">完整美国宏观研究（56 项指标与 FOMC）${ui.icon('chevronRight', 13)}</a>
+      <a href="#/signals?section=breadth">深度市场宽度、风格与板块轮动 ${ui.icon('chevronRight', 13)}</a>
+    </div>`;
 }
 
 function earningsRows(items) {
@@ -195,7 +219,10 @@ export async function mount(root, params, ctx) {
                 <span class="sub" data-heat-caption></span></div>
                 ${segments('市值排名范围', 'limit', [[50, '前 50'], [100, '前 100'], [180, '全部']], 100)}
               </div>
-              <div class="panel-body tight"><div class="chart heat-area" data-heatmap></div></div>
+              <div class="panel-body tight">
+                <div class="heat-legend" data-heat-legend aria-label="涨跌幅色阶图例"></div>
+                <div class="chart heat-area" data-heatmap></div>
+              </div>
             </section>
             <section class="panel">
               <div class="panel-head"><div class="panel-title">异动榜<span class="sub">市值 ≥ 10 亿美元</span></div>
@@ -206,27 +233,38 @@ export async function mount(root, params, ctx) {
           </div>
         </div>
         <div data-section="structure" data-label="宽度与行业">
-          <div class="pulse-columns">
-            <div class="col-stack">
-              <section class="panel">
-                <div class="panel-head"><div class="panel-title">主要 ETF 走势 <span class="sub" data-trend-window></span></div></div>
-                <div class="panel-body tight"><div class="chart" data-index-chart style="height:258px"></div></div>
-              </section>
-              <section class="panel">
-                <div class="panel-head"><div class="panel-title">宏观快照</div><a class="btn small ghost" href="#/macro">宏观研究</a></div>
-                <div class="panel-body" data-macro-snapshot></div>
-              </section>
-            </div>
-            <div class="col-stack">
-              <section class="panel">
-                <div class="panel-head"><div class="panel-title">市场宽度 <span class="sub">普通股涨跌分布</span></div></div>
-                <div class="panel-body" data-distribution></div>
-              </section>
-              <section class="panel overview-sectors">
-                <div class="panel-head"><div class="panel-title">板块表现 <span class="sub">SPDR 行业 ETF</span></div></div>
-                <div class="panel-body" data-sector-list></div>
-              </section>
-            </div>
+          <div class="structure-grid">
+            <section class="panel structure-card">
+              <div class="panel-head">
+                <div class="panel-title">主要宽基 ETF 相对走势 <span class="sub" data-trend-window></span></div>
+                ${segments('走势观察窗口', 'etf-days', [[20, '20 日'], [40, '40 日'], [60, '全部']], 60)}
+              </div>
+              <div class="panel-body">
+                <div class="etf-strip" data-etf-strip></div>
+                <div class="chart structure-etf-chart" data-index-chart></div>
+              </div>
+            </section>
+            <section class="panel structure-card">
+              <div class="panel-head">
+                <div class="panel-title">市场宽度 <span class="sub">全市场普通股涨跌分布</span></div>
+                <a class="btn small ghost" href="#/signals?section=breadth">历史宽度</a>
+              </div>
+              <div class="panel-body" data-distribution></div>
+            </section>
+            <section class="panel structure-card overview-sectors">
+              <div class="panel-head">
+                <div class="panel-title">SPDR 11 大行业板块 <span class="sub">以零轴为中线对比强弱 · 点击查看 ETF 行情</span></div>
+                ${segments('板块涨跌维度', 'sector-metric', [['change_pct', '当日'], ['chg_60d', '60 日'], ['chg_ytd', '年内']], 'change_pct')}
+              </div>
+              <div class="panel-body" data-sector-list></div>
+            </section>
+            <section class="panel structure-card">
+              <div class="panel-head">
+                <div class="panel-title">宏观与跨市场快照 <span class="sub">利率、波动率与资金成本锚</span></div>
+                <a class="btn small ghost" href="#/macro">宏观研究</a>
+              </div>
+              <div class="panel-body" data-macro-snapshot></div>
+            </section>
           </div>
         </div>
         <div data-section="news" data-label="财报与快讯">
@@ -248,11 +286,34 @@ export async function mount(root, params, ctx) {
   let active;
   let limit = 100;
   let kind = 'gainers';
+  let etfDays = 60;
+  let sectorMetric = 'change_pct';
+
+  function paintHeatLegend() {
+    const el = $('[data-heat-legend]', root);
+    if (!el) return;
+    const { dark, neutral, up, down } = charts.heatScaleStops();
+    const stops = [
+      { label: '≤−3%', bg: down[3], fg: '#fff' },
+      { label: '−2%', bg: down[2], fg: '#fff' },
+      { label: '−1%', bg: down[1], fg: dark ? '#fff' : '#141a26' },
+      { label: '−0.5%', bg: down[0], fg: dark ? '#fff' : '#141a26' },
+      { label: '0%', bg: neutral, fg: dark ? '#e8ecf4' : '#1b2230' },
+      { label: '+0.5%', bg: up[0], fg: dark ? '#fff' : '#141a26' },
+      { label: '+1%', bg: up[1], fg: dark ? '#fff' : '#141a26' },
+      { label: '+2%', bg: up[2], fg: '#fff' },
+      { label: '≥+3%', bg: up[3], fg: '#fff' },
+    ];
+    el.innerHTML = `<span class="heat-legend-label">涨跌幅色阶</span><div class="heat-swatches">${stops
+      .map((s) => `<span style="background:${s.bg};color:${s.fg}">${s.label}</span>`)
+      .join('')}</div>`;
+  }
 
   function paintHeatmap() {
     const items = (data.heatmap || []).filter((r) => isNum(r.market_cap) && isNum(r.change_pct))
       .sort((a, b) => b.market_cap - a.market_cap).slice(0, limit);
     $('[data-heat-caption]', root).textContent = `${items.length} 只 · 面积按市值加权 · 点击查看个股`;
+    paintHeatLegend();
     charts.clear(heatmapEl);
     if (!items.length) heatmapEl.innerHTML = ui.emptyState('暂无热力图数据', '缺少有效市值和涨跌幅。');
     else charts.treemap(heatmapEl, items, { onSelect: (symbol) => navigate(symbol) });
@@ -273,26 +334,57 @@ export async function mount(root, params, ctx) {
     $('[data-warnings]', root).innerHTML = ui.warnBanner(data.warnings || []);
   }
 
+  function paintEtfTrend() {
+    const trend = $('[data-index-chart]', root);
+    const strip = $('[data-etf-strip]', root);
+    if (!trend) return;
+    charts.clear(trend);
+    const allDates = data.trend_dates || [];
+    const sliceCount = Math.min(allDates.length, etfDays);
+    const dates = allDates.slice(-sliceCount);
+    const slicedSparks = Object.fromEntries(
+      Object.entries(data.sparklines || {}).map(([k, arr]) => [k, Array.isArray(arr) ? arr.slice(-sliceCount) : []]),
+    );
+    const cached = Object.values(data.trend_details || {}).filter((row) => row.stale).map((row) => row.symbol);
+    $('[data-trend-window]', root).textContent = dates.length
+      ? `${dates[0]} — ${dates.at(-1)} · ${dates.length} 个共同交易日 · 起点 = 100${cached.length ? ' · 缓存 ' + cached.join('、') : ''}` : '';
+    if (strip) {
+      const colors = charts.palette();
+      const entries = Object.entries(slicedSparks).filter(([k, vals]) => data.trend_details?.[k] && vals.length > 1);
+      strip.innerHTML = entries.map(([k, vals], idx) => {
+        const sym = data.trend_details[k].symbol;
+        const first = Number(vals.find((v) => isNum(v) && Number(v) > 0) || vals[0]);
+        const last = Number(vals.at(-1));
+        const ret = first > 0 && isNum(last) ? ((last / first) - 1) * 100 : null;
+        return `<button type="button" class="etf-pill" data-symbol="${esc(sym)}" title="查看 ${esc(sym)} 专业图表">
+          <i style="background:${colors[idx % colors.length]}"></i>
+          <span>${esc(sym)}</span>
+          <b class="${tone(ret)}">${fmtPct(ret)}</b>
+        </button>`;
+      }).join('');
+    }
+    if (!charts.normalizedEtfChart(trend, slicedSparks, dates, data.trend_details, { showLegend: false })) {
+      trend.innerHTML = ui.emptyState('暂无 ETF 走势', '等待有效日线和共同交易日。');
+    }
+  }
+
+  function paintSectors() {
+    const host = $('[data-sector-list]', root);
+    if (host) host.innerHTML = sectorRows(data.sectors, sectorMetric);
+  }
+
   function paintSection(key) {
     active = key;
     if (key === 'map') {
       paintHeatmap();
       paintMovers();
     } else if (key === 'structure') {
-      const trend = $('[data-index-chart]', root);
-      charts.clear(trend);
-      const dates = data.trend_dates || [];
-      const cached = Object.values(data.trend_details || {}).filter((row) => row.stale).map((row) => row.symbol);
-      $('[data-trend-window]', root).textContent = dates.length
-        ? `${dates[0]} — ${dates.at(-1)} · ${dates.length} 个共同交易日 · 起点 100${cached.length ? ' · 缓存 ' + cached.join('、') : ''}` : '';
-      if (!charts.normalizedEtfChart(trend, data.sparklines, dates, data.trend_details)) {
-        trend.innerHTML = ui.emptyState('暂无 ETF 走势', '等待有效日线和共同交易日。');
-      }
+      paintEtfTrend();
       charts.clear($('[data-breadth]', root));
       $('[data-distribution]', root).innerHTML = breadthBlock(data);
       const gauge = $('[data-breadth]', root);
       if (gauge) charts.breadthGauge(gauge, data.breadth.up_ratio);
-      $('[data-sector-list]', root).innerHTML = sectorRows(data.sectors);
+      paintSectors();
       $('[data-macro-snapshot]', root).innerHTML = macroMini(data.macro);
     } else {
       $('[data-earnings]', root).innerHTML = earningsRows(data.earnings);
@@ -306,6 +398,12 @@ export async function mount(root, params, ctx) {
   });
   $$('[data-kind]', root).forEach((button) => {
     button.onclick = () => { kind = button.dataset.kind; pressed(button); paintMovers(); };
+  });
+  $$('[data-etf-days]', root).forEach((button) => {
+    button.onclick = () => { etfDays = Number(button.dataset.etfDays); pressed(button); paintEtfTrend(); };
+  });
+  $$('[data-sector-metric]', root).forEach((button) => {
+    button.onclick = () => { sectorMetric = button.dataset.sectorMetric; pressed(button); paintSectors(); };
   });
   const heatTimer = window.setInterval(async () => {
     if (document.hidden || !isActive()) return;
@@ -326,7 +424,13 @@ export async function mount(root, params, ctx) {
   root.addEventListener('click', (event) => {
     const macro = event.target.closest('[data-macro]');
     if (macro) {
-      navigate(`#/macro?series=${encodeURIComponent(macro.dataset.macro)}`);
+      const id = macro.dataset.macro;
+      navigate(MACRO_ROUTE_MAP[id] || `#/macro?series=${encodeURIComponent(id)}`);
+      return;
+    }
+    const etfPill = event.target.closest('.etf-pill[data-symbol]');
+    if (etfPill) {
+      navigate(etfPill.dataset.symbol);
       return;
     }
     if (event.target.closest('button, a, input, select, form')) return;

@@ -336,12 +336,24 @@ async def _build() -> dict[str, Any]:
     )
 
     curve = _curve(as_of, live_maps)
+    week_day = (
+        official_dates[-6]
+        if len(official_dates) >= 6
+        else (official_dates[0] if official_dates else as_of)
+    )
     prior_day = (
         official_dates[-22]
         if len(official_dates) >= 22
         else (official_dates[0] if official_dates else as_of)
     )
+    quarter_day = (
+        official_dates[-64]
+        if len(official_dates) >= 64
+        else (official_dates[0] if official_dates else as_of)
+    )
+    week_curve = _curve(week_day, live_maps)
     prior_curve = _curve(prior_day, live_maps)
+    quarter_curve = _curve(quarter_day, live_maps)
     average_curve = _average_curve(official_dates, maps)
 
     vix3m = _closes(vix3m_bars)
@@ -360,7 +372,9 @@ async def _build() -> dict[str, Any]:
             }
         )
     spread_values = [item["spread"] for item in term_series[-252:]]
+    vix9d_live = _curve_value(curve, 9)
     vix3m_live = _curve_value(curve, 93)
+    vix6m_live = _curve_value(curve, 184)
     spread = (
         round(vix3m_live - spot_vix, 2) if vix3m_live is not None else None
     )
@@ -369,7 +383,15 @@ async def _build() -> dict[str, Any]:
         if vix3m_live is not None and spot_vix
         else None
     )
-    if spread is not None:
+    vix9d_ratio = round(vix9d_live / spot_vix, 3) if vix9d_live is not None and spot_vix else None
+    vix6m_vix3m_ratio = (
+        round(vix6m_live / vix3m_live, 3)
+        if vix6m_live is not None and vix3m_live
+        else None
+    )
+    front_slope_pct = round((ratio - 1) * 100, 2) if ratio is not None else None
+    last_term_day = term_series[-1]["d"] if term_series else None
+    if spread is not None and (last_term_day is None or as_of > last_term_day):
         spread_values = [*spread_values, spread]
     term_state = _term_state(ratio)
 
@@ -383,18 +405,27 @@ async def _build() -> dict[str, Any]:
         prior_vvix = _prior_value(vvix_values, vvix_dates[-1], 30)
         if prior_vvix:
             vvix_change_1m = round((vvix_value / prior_vvix - 1) * 100, 2)
+    vvix_vix_ratio = round(vvix_value / spot_vix, 2) if vvix_value is not None and spot_vix else None
 
     spy_bars = spy.get("bars") or []
+    rv10_map = _realized_volatility(spy_bars, 10)
     rv_map = _realized_volatility(spy_bars, 21)
     rv63_map = _realized_volatility(spy_bars, 63)
     aligned = sorted(set(maps["VIX"]) & set(rv_map))[-1300:]
     realized_series = [
-        {"d": day, "vix": round(maps["VIX"][day], 2), "rv": rv_map[day]}
+        {
+            "d": day,
+            "vix": round(maps["VIX"][day], 2),
+            "rv": rv_map[day],
+            "vrp": round(maps["VIX"][day] - rv_map[day], 2),
+        }
         for day in aligned
     ]
+    latest_rv10 = rv10_map.get(aligned[-1]) if aligned else None
     latest_rv = rv_map.get(aligned[-1]) if aligned else None
     latest_rv63 = rv63_map.get(aligned[-1]) if aligned else None
     vrp = round(spot_vix - latest_rv, 2) if latest_rv is not None else None
+    vrp_ratio = round(spot_vix / latest_rv, 2) if latest_rv is not None and latest_rv > 0 else None
     vrp_values = [
         maps["VIX"][day] - rv_map[day]
         for day in aligned[-252:]
@@ -409,9 +440,9 @@ async def _build() -> dict[str, Any]:
         "days_above_20": sum(1 for value in values_1y if value > 20),
         "percentile_1y": _percentile(values_1y, spot_vix),
         "percentile_5y": _percentile(values_5y, spot_vix),
-        "vix9d_ratio": round(_curve_value(curve, 9) / spot_vix, 3)
-        if _curve_value(curve, 9)
-        else None,
+        "vix9d_ratio": vix9d_ratio,
+        "vix6m_vix3m_ratio": vix6m_vix3m_ratio,
+        "vvix_vix_ratio": vvix_vix_ratio,
     }
 
     regime = _regime(spot_vix, ratio, term_state)
@@ -437,14 +468,21 @@ async def _build() -> dict[str, Any]:
             "state": term_state,
             "spread": spread,
             "ratio": ratio,
+            "front_slope_pct": front_slope_pct,
+            "vix9d_ratio": vix9d_ratio,
+            "vix6m_vix3m_ratio": vix6m_vix3m_ratio,
+            "short_inverted": bool(vix9d_live is not None and vix9d_live > spot_vix),
             "spread_percentile": _percentile(spread_values, spread),
             "current": curve,
+            "one_week": week_curve,
             "one_month": prior_curve,
+            "three_month": quarter_curve,
             "one_year_average": average_curve,
         },
         "vvix": {
             "value": round(vvix_value, 2) if vvix_value is not None else None,
             "change_1m": vvix_change_1m,
+            "ratio_to_vix": vvix_vix_ratio,
             "percentile_1y": _percentile(vvix_1y, vvix_value),
             "state": "偏高"
             if vvix_value is not None and vvix_value >= 110
@@ -455,9 +493,11 @@ async def _build() -> dict[str, Any]:
             else None,
         },
         "realized": {
+            "rv10": latest_rv10,
             "rv21": latest_rv,
             "rv63": latest_rv63,
             "vrp": vrp,
+            "vrp_ratio": vrp_ratio,
             "vrp_percentile": vrp_percentile,
             "series": realized_series,
             "note": "VRP 为最新 VIX 减 SPY 历史 21 日已实现波动率（RV21）的代理差值，并非严格的事前方差风险溢价。",
@@ -477,7 +517,7 @@ async def _build() -> dict[str, Any]:
 @router.get("/overview")
 async def overview() -> dict[str, Any]:
     return await cache.get_swr(
-        "volatility:overview:v4",
+        "volatility:overview:v6",
         live_ttl(60, 600),
         _build,
         persist=True,

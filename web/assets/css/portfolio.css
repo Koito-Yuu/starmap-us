@@ -2,8 +2,8 @@
 .pf-builder .panel-body { padding-top: 14px; }
 .pf-builder-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, .82fr); gap: 20px; align-items: start; }
 .pf-add-form { display: flex; align-items: center; gap: 8px; }
-.pf-add-box { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 38px; padding: 0 11px; border: 1px solid var(--border); border-radius: 9px; background: var(--panel-2); color: var(--text-mute); }
-.pf-add-box:focus-within { border-color: rgba(90, 209, 255, .45); box-shadow: 0 0 0 3px rgba(90, 209, 255, .07); }
+.pf-add-box { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 38px; padding: 0 11px; border: 1px solid var(--border); border-radius: 9px; background: var(--panel-2); color: var(--text-mute); transition: border-color var(--motion) ease, box-shadow var(--motion) ease, background-color var(--motion) ease; }
+.pf-add-box:focus-within { border-color: var(--accent); background: var(--panel); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
 .pf-add-box input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; text-transform: uppercase; }
 .pf-add-box input::placeholder { text-transform: none; color: var(--text-mute); }
 .pf-holdings-head { display: grid; grid-template-columns: minmax(0, 1fr) 132px 72px 28px; gap: 10px; margin-top: 17px; padding: 0 10px 7px; font-size: 10.5px; letter-spacing: .04em; color: var(--text-mute); text-transform: uppercase; border-bottom: 1px solid var(--border); }
@@ -14,14 +14,15 @@
 .pf-holding-symbol { display: grid; gap: 2px; min-width: 0; }
 .pf-holding-symbol span { font-family: var(--numeric); font-size: 13px; font-weight: 600; letter-spacing: .01em; }
 .pf-holding-symbol small { font-size: 10.5px; color: var(--text-mute); }
-.pf-weight-input { display: flex; align-items: center; height: 31px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); }
-.pf-weight-input:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(90, 209, 255, .08); }
+.pf-weight-input { display: flex; align-items: center; height: 31px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); transition: border-color var(--motion) ease, box-shadow var(--motion) ease; }
+.pf-weight-input:focus-within { border-color: var(--accent); background: var(--panel); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
 .pf-weight-input input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: 500 12.5px var(--numeric); text-align: right; appearance: textfield; }
 .pf-weight-input input::-webkit-inner-spin-button, .pf-weight-input input::-webkit-outer-spin-button { appearance: none; }
 .pf-weight-input span { padding-left: 4px; font-family: var(--numeric); font-size: 11px; color: var(--text-mute); }
 .pf-normalized { font-family: var(--numeric); font-size: 12px; color: var(--text-dim); text-align: right; }
-.pf-remove { width: 25px; height: 25px; border: 0; border-radius: 5px; background: transparent; color: var(--text-mute); }
-.pf-remove:hover { color: var(--down); background: rgba(246, 92, 108, .08); }
+.pf-remove { width: 25px; height: 25px; border: 0; border-radius: 5px; background: transparent; color: var(--text-mute); transition: color var(--motion) ease, background-color var(--motion) ease, transform var(--motion-fast, 100ms) ease; }
+.pf-remove:hover { color: var(--down); background: color-mix(in srgb, var(--down) 12%, transparent); }
+.pf-remove:active { transform: scale(0.92); }
 .pf-empty-holdings { display: grid; gap: 4px; padding: 25px 10px; color: var(--text-mute); font-size: 12.5px; }
 .pf-empty-holdings small { font-size: 11.5px; }
 .pf-weight-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 11px 10px 0; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--text-mute); }
@@ -47,13 +48,15 @@
 .pf-saved-head b { font-family: var(--numeric); color: var(--accent); font-weight: 500; }
 .pf-saved-head small { font-size: 10.5px; color: var(--text-mute); }
 .pf-saved-list { display: flex; flex-wrap: wrap; gap: 7px; }
-.pf-saved-card { display: flex; align-items: stretch; min-width: 210px; max-width: 100%; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); overflow: hidden; }
-.pf-saved-card.active { border-color: rgba(90, 209, 255, .4); }
-.pf-saved-load { flex: 1; min-width: 0; padding: 9px 11px; border: 0; background: transparent; text-align: left; }
+.pf-saved-card { display: flex; align-items: stretch; min-width: 210px; max-width: 100%; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); overflow: hidden; transition: border-color var(--motion) ease, transform var(--motion) ease, box-shadow var(--motion) ease; }
+.pf-saved-card:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+.pf-saved-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent); }
+.pf-saved-load { flex: 1; min-width: 0; padding: 9px 11px; border: 0; background: transparent; text-align: left; transition: background-color var(--motion) ease; }
+.pf-saved-load:hover { background: var(--accent-soft); }
 .pf-saved-load span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; font-weight: 550; color: var(--text-dim); }
 .pf-saved-load small { display: block; margin-top: 3px; color: var(--text-mute); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pf-saved-delete { width: 30px; border: 0; border-left: 1px solid var(--border); background: transparent; color: var(--text-mute); }
-.pf-saved-delete:hover { color: var(--down); background: rgba(246, 92, 108, .06); }
+.pf-saved-delete { width: 30px; border: 0; border-left: 1px solid var(--border); background: transparent; color: var(--text-mute); transition: color var(--motion) ease, background-color var(--motion) ease; }
+.pf-saved-delete:hover { color: var(--down); background: color-mix(in srgb, var(--down) 11%, transparent); }
 .pf-saved-empty { margin: 0; font-size: 11.5px; color: var(--text-mute); }
 
 .pf-summary-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -86,9 +89,9 @@
   gap: 7px 14px;
   margin-bottom: 14px;
   padding: 10px 12px;
-  border: 1px solid rgba(240, 179, 90, .3);
+  border: 1px solid color-mix(in srgb, var(--gold) 34%, transparent);
   border-radius: 10px;
-  background: rgba(240, 179, 90, .05);
+  background: color-mix(in srgb, var(--gold) 7%, var(--panel));
   font-size: 13px;
   color: var(--text-dim);
 }

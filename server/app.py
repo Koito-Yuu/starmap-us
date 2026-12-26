@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from server.config import WEB_DIR
 from server.data import eastmoney, hub
 from server.data.http import UpstreamError, close_all
-from server.routers import compare, funds, macro, market, portfolio, screener, signals, stocks, volatility, watchlist
+from server.routers import compare, funds, macro, market, portfolio, screener, signals, stability, stocks, volatility, watchlist
 
 logging.basicConfig(
     level=logging.INFO,
@@ -43,6 +43,8 @@ async def lifespan(app: FastAPI):
 
     async def warm() -> None:
         await asyncio.gather(
+            warm_one("基准 SPY 日线", lambda: hub.daily_history("SPY", 620, ttl=1800), 15.0),
+            warm_one("风格因子 ETF", lambda: asyncio.gather(*(hub.daily_history(s, 780, ttl=3600) for s in ("IWM", "IWD", "IWF", "MTUM", "QUAL", "TLT"))), 20.0),
             warm_one("跨资产晨报", macro.cross_asset_brief, 15.0),
             warm_one("市场总览", lambda: market.overview(universe_limit=3000)),
         )
@@ -52,6 +54,7 @@ async def lifespan(app: FastAPI):
             warm_one("市场信号相关性", signals.correlation),
             warm_one("VIX 专题", volatility.overview),
             warm_one("宏观研究", macro.overview, 75.0),
+            warm_one("金融稳定", stability.stability_overview, 75.0),
             warm_one("利率周期传导", macro.china_transmission, 60.0),
         )
 
@@ -73,7 +76,7 @@ app = FastAPI(
 )
 app.add_middleware(GZipMiddleware, minimum_size=1200)
 
-for module in (market, stocks, screener, compare, portfolio, macro, funds, watchlist, signals, volatility):
+for module in (market, stocks, screener, compare, portfolio, macro, stability, funds, watchlist, signals, volatility):
     app.include_router(module.router)
 
 

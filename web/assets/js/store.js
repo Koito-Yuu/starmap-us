@@ -116,6 +116,7 @@ export const store = {
     const chart = this.settings().chart;
     return {
       ma: chart.ma === true,
+      maType: chart.maType === 'ema' ? 'ema' : 'sma',
       macd: chart.macd === true,
       rsi: chart.rsi === true,
       log: chart.log === true,
@@ -123,7 +124,7 @@ export const store = {
       fib: chart.fib === true,
       channel: ['none', 'bb', 'kc', 'donchian', 'regression', 'vwap', 'adaptive'].includes(chart.channel) ? chart.channel : 'none',
       trend: ['none', 'supertrend', 'kama'].includes(chart.trend) ? chart.trend : 'none',
-      study: ['none', 'adx', 'stochastic', 'cmf', 'obv', 'atr', 'squeeze'].includes(chart.study) ? chart.study : 'none',
+      study: ['none', 'adx', 'stochastic', 'cmf', 'obv', 'atr', 'rs', 'squeeze'].includes(chart.study) ? chart.study : 'none',
     };
   },
 

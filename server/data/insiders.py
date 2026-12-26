@@ -15,11 +15,11 @@ from xml.etree import ElementTree as ET
 
 from server.config import CACHE_DIR, SEC_HEADERS
 from server.data import sec
-from server.data.cache import JsonCache
+from server.data.cache import shared_cache
 from server.data.http import UpstreamError, http
 
 logger = logging.getLogger(__name__)
-cache = JsonCache(CACHE_DIR)
+cache = shared_cache(CACHE_DIR)
 
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik}.json"
 ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{accession}/{document}"
@@ -203,11 +203,11 @@ async def insider_activity(symbol: str, *, months: int = 12, price: float | None
     cik = await sec.cik_for(symbol)
     if not cik:
         raise UpstreamError("SEC CIK unavailable")
-    index = await _form4_index(cik, months)
+    index = (await _form4_index(cik, months))[:28]
     if not index:
         return {"cik": cik, "filings": 0, "transactions": [], "summary": None}
 
-    semaphore = asyncio.Semaphore(4)
+    semaphore = asyncio.Semaphore(6)
 
     async def fetch(item: dict[str, Any]) -> list[dict[str, Any]]:
         url = ARCHIVE_URL.format(
@@ -215,7 +215,7 @@ async def insider_activity(symbol: str, *, months: int = 12, price: float | None
         )
         async with semaphore:
             try:
-                raw = await http.get_bytes(url, headers=SEC_HEADERS, retries=1, timeout=30)
+                raw = await http.get_bytes(url, headers=SEC_HEADERS, retries=0, timeout=7)
                 root = ET.fromstring(raw.decode("utf-8", errors="replace"))
             except Exception as exc:
                 logger.debug("form4 parse failed for %s: %s", url, exc)

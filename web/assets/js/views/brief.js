@@ -111,8 +111,8 @@ function evidence(open, data, index) {
     <p class="reading">${esc(row.start ? row.start + ' 至 ' + row.as_of : '暂无共同区间')} · ${data.lag} 个共同观测间隔</p>
     <div class="evidence-numbers">${[[row.left, row.left_change, row.left_unit], [row.right, row.right_change, row.right_unit],
       ['偏离度', row.z, 'σ']].map(([label, v, unit]) => `<span>${esc(label)}<b>${value(v, unit, true)}</b></span>`).join('')}</div>
-    <div class="evidence-rule"><b>${condition(row.condition_met)}</b>${esc(row.description)}</div>
-    <div class="evidence-rule"><b>${condition(row.threshold_met)}</b>${esc(row.metric)} 的偏离度 ${sign}${data.threshold}σ</div>
+    <div class="evidence-rule"><b>${condition(row.condition_met)}</b><span>条件：${esc(row.description)}</span></div>
+    <div class="evidence-rule"><b>${condition(row.threshold_met)}</b><span>阈值：${esc(row.metric)} 的偏离度 ${sign}${data.threshold}σ</span></div>
     <p class="reading">${reason}</p>
     <div class="evidence-controls">${segments('背离图表', 'basis', [['score', '滚动偏离'], ['raw', '指标变化']], valid ? 'score' : 'raw')}
       <b>${status[row.status]}</b></div>
@@ -138,20 +138,108 @@ function evidence(open, data, index) {
 }
 
 function riskTable(risk) {
-  return `<div class="table-wrap"><table class="data-table"><thead><tr><th>资产</th><th>区间回报</th><th>年化波动</th><th>最大回撤</th></tr></thead>
+  return `<div class="table-wrap"><table class="data-table"><thead><tr><th>资产</th><th>区间回报</th><th>年化波动</th><th>最大回撤</th><th>收益/波动</th><th>Calmar</th></tr></thead>
     <tbody>${Object.entries(risk).map(([id, item]) =>
       `<tr><td><a href="${assetPath(id)}">${id}</a></td><td class="${tone(item.return)}">${fmtPct(item.return)}</td>
-        <td>${fmtPct(item.volatility, 2, false)}</td><td>${fmtPct(item.drawdown)}</td></tr>`).join('')}</tbody></table></div>`;
+        <td>${fmtPct(item.volatility, 2, false)}</td><td>${fmtPct(item.drawdown)}</td>
+        <td>${isNum(item.return_vol_ratio) ? fmtNum(item.return_vol_ratio, 2) : '—'}</td>
+        <td>${isNum(item.calmar) ? fmtNum(item.calmar, 2) : '—'}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+function corrCellStyle(v, isDiag) {
+  const dark = document.documentElement.dataset.theme === 'dark';
+  if (isDiag) {
+    return {
+      bg: dark ? '#1b1e28' : '#eef1f6',
+      fg: dark ? '#7e8699' : '#858e9f',
+    };
+  }
+  const n = Math.max(-1, Math.min(1, Number(v) || 0));
+  const abs = Math.abs(n);
+  const lerp = (a, b, t) => Math.round(a + (b - a) * t);
+  const mix = (c1, c2, t) => `rgb(${lerp(c1[0], c2[0], t)}, ${lerp(c1[1], c2[1], t)}, ${lerp(c1[2], c2[2], t)})`;
+  // 5-stop perceptual diverging crimson <-> neutral <-> cobalt ramp (matches charts.correlationHeatmap)
+  const negFar = dark ? [185, 56, 85] : [201, 59, 82];
+  const negMid = dark ? [107, 44, 61] : [243, 183, 192];
+  const zero = dark ? [28, 32, 42] : [241, 243, 247];
+  const posMid = dark ? [29, 76, 122] : [166, 204, 248];
+  const posFar = dark ? [44, 132, 214] : [29, 92, 214];
+  let bg;
+  if (n >= 0) {
+    bg = abs <= 0.5 ? mix(zero, posMid, abs / 0.5) : mix(posMid, posFar, (abs - 0.5) / 0.5);
+  } else {
+    bg = abs <= 0.5 ? mix(zero, negMid, abs / 0.5) : mix(negMid, negFar, (abs - 0.5) / 0.5);
+  }
+  const strong = abs >= 0.52;
+  const fg = dark ? '#f4f6fb' : (strong ? '#ffffff' : '#161c28');
+  return { bg, fg };
 }
 
 function matrix(corr) {
   const keys = Object.keys(corr);
-  return `<div class="matrix" style="--columns:${keys.length}"><span></span>${keys.map((k) => `<span>${k}</span>`).join('')}
-    ${keys.map((id) => `<span>${id}</span>` + keys.map((other) => {
+  const headerCells = keys.map((k, ci) => {
+    const meta = instruments[k];
+    const hue = meta ? `var(--${meta[2]})` : 'var(--accent)';
+    return `<span class="mx-col-head" data-mc="${ci}"><i class="mx-dot" style="background:${hue}"></i>${esc(k)}</span>`;
+  }).join('');
+  const bodyRows = keys.map((id, ri) => {
+    const meta = instruments[id];
+    const hue = meta ? `var(--${meta[2]})` : 'var(--accent)';
+    const label = meta ? meta[0] : '';
+    const rowHead = `<span class="mx-row-head" data-mr="${ri}" title="${esc(label)}"><i class="mx-dot" style="background:${hue}"></i><b>${esc(id)}</b>${label ? `<small>${esc(label)}</small>` : ''}</span>`;
+    const cells = keys.map((other, ci) => {
       const v = corr[id][other];
-      const tint = `color-mix(in srgb, var(--${v < 0 ? 'gold' : 'accent'}) ${Math.abs(v || 0) * 48 + 4}%, var(--panel))`;
-      return `<b style="background:${tint}" title="${id} × ${other}">${fmtNum(v)}</b>`;
-    }).join('')).join('')}</div>`;
+      const isDiag = id === other;
+      const { bg, fg } = corrCellStyle(v, isDiag);
+      const toneDesc = isDiag ? '自相关基准' : charts.correlationTone(v);
+      return `<button type="button" class="mx-cell ${isDiag ? 'is-diag' : ''}" data-r="${ri}" data-c="${ci}" data-pair-label="${esc(`${id} × ${other}`)}" data-corr-val="${isNum(v) ? Number(v).toFixed(2) : '—'}" data-corr-desc="${esc(toneDesc)}" style="background:${bg};color:${fg}" title="${esc(`${id} × ${other}: ${isNum(v) ? Number(v).toFixed(2) : '—'} · ${toneDesc}`)}">${isNum(v) ? fmtNum(v, 2) : '—'}</button>`;
+    }).join('');
+    return rowHead + cells;
+  }).join('');
+  return `<div class="matrix-wrap">
+    <div class="matrix-head">
+      <div class="matrix-readout" data-corr-readout>悬停任意单元格查看跨资产相关结构与对冲属性</div>
+      <div class="matrix-legend" aria-hidden="true">
+        <span>−1.0 负相关</span>
+        <i class="matrix-scale"></i>
+        <span>0</span>
+        <i class="matrix-scale is-pos"></i>
+        <span>+1.0 正相关</span>
+      </div>
+    </div>
+    <div class="matrix" style="--columns:${keys.length}">
+      <span class="mx-corner">资产</span>${headerCells}${bodyRows}
+    </div>
+  </div>`;
+}
+
+function bindMatrixHover(container) {
+  const grid = $('.matrix', container);
+  const readout = $('[data-corr-readout]', container);
+  if (!grid || !readout) return;
+  const defaultText = readout.textContent;
+  const clearHover = () => {
+    $$('.is-cross, .is-hover', grid).forEach((el) => el.classList.remove('is-cross', 'is-hover'));
+    readout.textContent = defaultText;
+  };
+  const highlight = (cell) => {
+    $$('.is-cross, .is-hover', grid).forEach((el) => el.classList.remove('is-cross', 'is-hover'));
+    const r = cell.dataset.r;
+    const c = cell.dataset.c;
+    cell.classList.add('is-hover');
+    $$(`[data-mr="${r}"], [data-mc="${c}"], .mx-cell[data-r="${r}"], .mx-cell[data-c="${c}"]`, grid)
+      .forEach((el) => { if (el !== cell) el.classList.add('is-cross'); });
+    readout.innerHTML = `<strong>${esc(cell.dataset.pairLabel)}</strong><span class="mx-readout-val">${esc(cell.dataset.corrVal)}</span><em>${esc(cell.dataset.corrDesc)}</em>`;
+  };
+  grid.addEventListener('mouseover', (e) => {
+    const cell = e.target.closest('.mx-cell');
+    if (cell) highlight(cell);
+  });
+  grid.addEventListener('focusin', (e) => {
+    const cell = e.target.closest('.mx-cell');
+    if (cell) highlight(cell);
+  });
+  grid.addEventListener('mouseleave', clearHover);
 }
 
 function movingAverage(points, size) {
@@ -191,7 +279,8 @@ function workbench(root, data, asset, params) {
     let note;
     if (mode === 'corr') {
       area.innerHTML = matrix(item.corr);
-      note = '共同区间收益 · Pearson 相关系数';
+      bindMatrixHover(area);
+      note = '共同区间收益 · Pearson 相关系数 · 悬停高亮行列对冲关系';
     } else if (mode === 'risk') {
       area.innerHTML = riskTable(asset ? { [asset.id]: item } : item.risk);
       note = '样本波动 × √252 · 峰谷回撤';
